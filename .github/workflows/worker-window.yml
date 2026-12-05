@@ -1,0 +1,118 @@
+# ⭐ KHUNG CẬP NHẬT WORKER CHAT (2026-12-05, chủ dự án chốt "gom theo khung giờ") — lý do + luật: `ci/worker-window.mjs`.
+#
+# Hai khung vắng mỗi ngày: 12:15 và 22:00 giờ VN (05:15 / 15:00 UTC). Đo lưu lượng 03–05/12: lượt gọi lúc 12h ≈ 1/4 lúc 10h,
+# 22h ≈ 1/4 của 09h. GitHub có thể chạy lịch muộn vài phút lúc tải cao — chấp nhận được.
+#
+# Mỗi lượt: ảnh `main-*` mới nhất của s7-be (= API đang chạy) khác commit của tag `worker-*` mới nhất VÀ mã worker đổi giữa hai commit
+# (s7-be `scripts/worker-deps.mjs`) ⇒ gắn tag `worker-<run>-<sha>` cho CHÍNH ảnh đó (không dựng lại) ⇒ ImageUpdater đưa vào worker.
+# Vá gấp: chạy tay workflow này (Actions › worker-window › Run workflow).
+#
+# ⚠️ Repo PUBLIC — không in tên tệp, chỉ sha 7 ký tự + kết luận (như build-image.yml).
+name: worker-window
+
+on:
+  schedule:
+    - cron: '15 5 * * *'
+    - cron: '0 15 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: worker-window
+  cancel-in-progress: false
+
+jobs:
+  window:
+    if: github.repository == 'szen7dev/s7-builds'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SRC_REPO: szen7dev/s7-be
+      IMAGE: ghcr.io/szen7dev/s7-be
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Nạp script
+        run: |
+          B="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci"
+          curl -fsSL -o "$RUNNER_TEMP/lib.sh" "$B/lib.sh"
+          mkdir -p "$RUNNER_TEMP/ci"
+          curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
+
+      - name: Tra ảnh API và worker đang dùng
+        id: tags
+        env:
+          REG_PAT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          W="$RUNNER_TEMP/ci/worker-window.mjs"
+          tags_of() {
+            local repo="$1" rt
+            rt=$(curl -fsS -u "x:$REG_PAT" "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).token||"")}catch{}})') || rt=""
+            [ -n "$rt" ] && curl -fsS -H "Authorization: Bearer $rt" "https://ghcr.io/v2/$repo/tags/list?n=10000" 2>/dev/null || echo '{}'
+          }
+          read -r _ MAIN_SHA MAIN_TAG <<<"$(tags_of "${IMAGE#ghcr.io/}" | node "$W" latest main)"
+          read -r _ WORKER_SHA _ <<<"$(tags_of "${IMAGE#ghcr.io/}-worker" | node "$W" latest worker)"
+          echo "API main: ${MAIN_SHA:-?} · worker: ${WORKER_SHA:-?}"
+          { echo "main_sha=$MAIN_SHA"; echo "main_tag=$MAIN_TAG"; echo "worker_sha=$WORKER_SHA"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.tags.outputs.main_sha != '' && steps.tags.outputs.main_sha != steps.tags.outputs.worker_sha
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: main
+          token: ${{ secrets.SRC_TOKEN }}
+          persist-credentials: false
+          show-progress: false
+          # 300 commit ≈ vài ngày gộp; commit worker cũ hơn ⇒ không so được ⇒ coi như đổi (phía an toàn).
+          fetch-depth: 300
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.tags.outputs.main_sha != '' && steps.tags.outputs.main_sha != steps.tags.outputs.worker_sha
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: steps.tags.outputs.main_sha != '' && steps.tags.outputs.main_sha != steps.tags.outputs.worker_sha
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: So mã worker và gắn tag nếu đổi
+        id: decide
+        env:
+          MAIN_SHA: ${{ steps.tags.outputs.main_sha }}
+          MAIN_TAG: ${{ steps.tags.outputs.main_tag }}
+          WORKER_SHA: ${{ steps.tags.outputs.worker_sha }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          AFFECTED=""
+          if [ -n "$MAIN_SHA" ] && [ "$MAIN_SHA" != "$WORKER_SHA" ]; then
+            FULL=$(git rev-parse -q --verify "$MAIN_SHA^{commit}" 2>/dev/null) || FULL=""
+            if [ -n "$FULL" ]; then
+              git checkout -q "$FULL"
+              echo "full_sha=$FULL" >> "$GITHUB_OUTPUT"
+              if [ -n "$WORKER_SHA" ] && git rev-parse -q --verify "$WORKER_SHA^{commit}" >/dev/null && [ -f scripts/worker-deps.mjs ]; then
+                CHANGED=$(git diff --name-only "$WORKER_SHA" HEAD | tr '\n' ' ')
+                [ -z "$CHANGED" ] && AFFECTED=no || AFFECTED=$(node scripts/worker-deps.mjs --changed $CHANGED 2>/dev/null || echo yes)
+              fi
+            fi
+          fi
+          read -r WTAG WHY <<<"$(node "$RUNNER_TEMP/ci/worker-window.mjs" decide "${MAIN_SHA:--}" "${WORKER_SHA:--}" "$AFFECTED" "${{ github.run_id }}")"
+          echo "kết luận: $WHY (worker ${WORKER_SHA:-?} → API ${MAIN_SHA:-?})"
+          if [ "$WTAG" != "-" ]; then
+            quiet worker-tag docker buildx imagetools create -t "$IMAGE:$WTAG" -t "$IMAGE-worker:$WTAG" "$IMAGE:$MAIN_TAG" \
+              || { set_desc "Khung giờ: gắn $WTAG lỗi"; echo "state=failure" >> "$GITHUB_OUTPUT"; exit 1; }
+            set_desc "Khung giờ: đã gắn $WTAG (worker ${WORKER_SHA:-?} → $MAIN_SHA, $WHY)"
+            echo "state=success" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Ghi kết quả lên commit s7-be được đưa vào worker (chỉ khi có gắn tag) — tra "worker đang chạy commit nào" bằng status `s7-builds/worker`.
+      - name: Status kết quả
+        if: always() && steps.decide.outputs.state != '' && steps.decide.outputs.full_sha != ''
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          status "$SRC_REPO" "${{ steps.decide.outputs.full_sha }}" s7-builds/worker "${{ steps.decide.outputs.state }}" "Khung giờ worker" "$RUN_URL"

@@ -101,3 +101,12 @@ test('compareFiles: lấy tên tệp; ≥300 tệp ⇒ null; lỗi ⇒ undefined
   assert.equal(await compareFiles({}, p, async () => { throw new Error('x'); }), undefined);
   assert.equal(await compareFiles({}, { ...p, before: '0'.repeat(40) }, ok([])), undefined);
 });
+
+// s7-storefront (YC-1202) — máy chủ website đa khách thuê, ảnh ghcr.io/szen7dev/s7-storefront; repo không có test DB nên chỉ dựng ảnh.
+test('storefront push đổi src/themes → dựng ảnh storefront', () => {
+  assert.deepEqual(names(plan('push', push('s7-storefront', ['src/app.js']))), ['build-image.yml:storefront']);
+  assert.deepEqual(names(plan('push', push('s7-storefront', ['themes/s7-basic/assets/base.css']))), ['build-image.yml:storefront']);
+});
+test('storefront push chỉ đổi test/README → không dựng', () => {
+  assert.deepEqual(plan('push', push('s7-storefront', ['test/a.test.js', 'README.md'])), []);
+});

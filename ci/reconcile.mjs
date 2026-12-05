@@ -74,7 +74,7 @@ async function reconcileApp(token, app, now = Date.now()) {
 if (process.argv[1]?.endsWith('reconcile.mjs')) {
   const token = process.env.GH_TOKEN;
   let failed = false;
-  for (const app of ['be', 'fe', 'stt']) {
+  for (const app of ['be', 'fe', 'stt', 'storefront']) {
     try { await reconcileApp(token, app); } catch (e) { failed = true; console.log(`✖ ${app}: ${e.message}`); }
   }
   if (failed) process.exit(1);

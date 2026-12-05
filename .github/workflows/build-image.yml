@@ -199,13 +199,8 @@ jobs:
         run: |
           . "$RUNNER_TEMP/lib.sh"
           REPO_PATH="${IMAGE#ghcr.io/}-worker"
-          BASE=""
-          RT=$(curl -fsS -u "x:$REG_PAT" "https://ghcr.io/token?scope=repository:$REPO_PATH:pull" 2>/dev/null \
-            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).token||"")}catch{}})') || RT=""
-          if [ -n "$RT" ]; then
-            BASE=$(curl -fsS -H "Authorization: Bearer $RT" "https://ghcr.io/v2/$REPO_PATH/tags/list?n=10000" 2>/dev/null \
-              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const w=(JSON.parse(s).tags||[]).map((t)=>t.match(/^worker-(\d+)-([0-9a-f]{7})$/)).filter(Boolean).sort((a,b)=>Number(b[1])-Number(a[1]));process.stdout.write(w[0]?w[0][2]:"")}catch{}})') || BASE=""
-          fi
+          # 2026-12-05 — đi hết các trang tag (ghcr cắt danh sách dài; xem `ci/worker-window.mjs`). Tra lỗi ⇒ BASE rỗng ⇒ so HEAD~1 như cũ.
+          read -r _ BASE _ <<<"$(node "$RUNNER_TEMP/ci/worker-window.mjs" latest worker "$REPO_PATH" 2>/dev/null || true)"
           AFFECTED=yes
           if [ -f scripts/worker-deps.mjs ]; then
             if [ -n "$BASE" ]; then

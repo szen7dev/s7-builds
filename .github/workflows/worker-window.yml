@@ -14,7 +14,13 @@ on:
   schedule:
     - cron: '15 5 * * *'
     - cron: '0 15 * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Chỉ in kết luận, KHÔNG gắn tag (mặc định bật cho lượt chạy tay — tắt khi vá gấp thật)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -46,17 +52,15 @@ jobs:
         env:
           REG_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -e
           W="$RUNNER_TEMP/ci/worker-window.mjs"
-          tags_of() {
-            local repo="$1" rt
-            rt=$(curl -fsS -u "x:$REG_PAT" "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null \
-              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).token||"")}catch{}})') || rt=""
-            [ -n "$rt" ] && curl -fsS -H "Authorization: Bearer $rt" "https://ghcr.io/v2/$repo/tags/list?n=10000" 2>/dev/null || echo '{}'
-          }
-          read -r _ MAIN_SHA MAIN_TAG <<<"$(tags_of "${IMAGE#ghcr.io/}" | node "$W" latest main)"
-          read -r _ WORKER_SHA _ <<<"$(tags_of "${IMAGE#ghcr.io/}-worker" | node "$W" latest worker)"
-          echo "API main: ${MAIN_SHA:-?} · worker: ${WORKER_SHA:-?}"
-          { echo "main_sha=$MAIN_SHA"; echo "main_tag=$MAIN_TAG"; echo "worker_sha=$WORKER_SHA"; } >> "$GITHUB_OUTPUT"
+          # Sự cố 05/12: danh sách tag bị cắt ⇒ chọn nhầm bản cũ. Nay đi hết các trang; tra lỗi ⇒ dừng job (set -e), không đoán.
+          M=$(node "$W" latest main "${IMAGE#ghcr.io/}")
+          K=$(node "$W" latest worker "${IMAGE#ghcr.io/}-worker")
+          read -r MAIN_RUN MAIN_SHA MAIN_TAG <<<"$M"
+          read -r WORKER_RUN WORKER_SHA _ <<<"$K"
+          echo "API main: ${MAIN_SHA:-?} (run ${MAIN_RUN:-?}) · worker: ${WORKER_SHA:-?} (run ${WORKER_RUN:-?})"
+          { echo "main_run=$MAIN_RUN"; echo "main_sha=$MAIN_SHA"; echo "main_tag=$MAIN_TAG"; echo "worker_run=$WORKER_RUN"; echo "worker_sha=$WORKER_SHA"; } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.tags.outputs.main_sha != '' && steps.tags.outputs.main_sha != steps.tags.outputs.worker_sha
@@ -82,9 +86,13 @@ jobs:
       - name: So mã worker và gắn tag nếu đổi
         id: decide
         env:
+          MAIN_RUN: ${{ steps.tags.outputs.main_run }}
           MAIN_SHA: ${{ steps.tags.outputs.main_sha }}
           MAIN_TAG: ${{ steps.tags.outputs.main_tag }}
+          WORKER_RUN: ${{ steps.tags.outputs.worker_run }}
           WORKER_SHA: ${{ steps.tags.outputs.worker_sha }}
+          # Lịch chạy không có inputs ⇒ rỗng ⇒ chạy thật. Chạy tay mặc định dry_run=true.
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           . "$RUNNER_TEMP/lib.sh"
           AFFECTED=""
@@ -95,13 +103,19 @@ jobs:
               echo "full_sha=$FULL" >> "$GITHUB_OUTPUT"
               if [ -n "$WORKER_SHA" ] && git rev-parse -q --verify "$WORKER_SHA^{commit}" >/dev/null && [ -f scripts/worker-deps.mjs ]; then
                 CHANGED=$(git diff --name-only "$WORKER_SHA" HEAD | tr '\n' ' ')
-                [ -z "$CHANGED" ] && AFFECTED=no || AFFECTED=$(node scripts/worker-deps.mjs --changed $CHANGED 2>/dev/null || echo yes)
+                # Script lỗi ⇒ "error" (không so được ⇒ không gắn) — trước là "yes", chính nhánh đó gắn nhầm bản cũ 05/12.
+                [ -z "$CHANGED" ] && AFFECTED=no || AFFECTED=$(node scripts/worker-deps.mjs --changed $CHANGED 2>/dev/null || echo error)
               fi
             fi
           fi
-          read -r WTAG WHY <<<"$(node "$RUNNER_TEMP/ci/worker-window.mjs" decide "${MAIN_SHA:--}" "${WORKER_SHA:--}" "$AFFECTED" "${{ github.run_id }}")"
+          read -r WTAG WHY FAIL <<<"$(node "$RUNNER_TEMP/ci/worker-window.mjs" decide "${MAIN_RUN:--}" "${MAIN_SHA:--}" "${WORKER_RUN:--}" "${WORKER_SHA:--}" "$AFFECTED" "${{ github.run_id }}")"
           echo "kết luận: $WHY (worker ${WORKER_SHA:-?} → API ${MAIN_SHA:-?})"
-          if [ "$WTAG" != "-" ]; then
+          if [ "$FAIL" = fail ]; then
+            echo "::error::Không gắn tag worker: $WHY — kiểm tay trước khi vá gấp"; exit 1
+          fi
+          if [ "$WTAG" != "-" ] && [ "$DRY_RUN" = true ]; then
+            echo "dry_run: SẼ gắn $WTAG (chưa gắn)"
+          elif [ "$WTAG" != "-" ]; then
             quiet worker-tag docker buildx imagetools create -t "$IMAGE:$WTAG" -t "$IMAGE-worker:$WTAG" "$IMAGE:$MAIN_TAG" \
               || { set_desc "Khung giờ: gắn $WTAG lỗi"; echo "state=failure" >> "$GITHUB_OUTPUT"; exit 1; }
             set_desc "Khung giờ: đã gắn $WTAG (worker ${WORKER_SHA:-?} → $MAIN_SHA, $WHY)"

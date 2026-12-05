@@ -1,12 +1,12 @@
 # s7-builds
 
-Repo **public** dựng/kiểm tra cho các repo private `s7-be`, `s7-fe`, `s7-app` — chạy GitHub Actions miễn phí,
+Repo **public** dựng/kiểm tra cho các repo private `s7-be`, `s7-fe`, `s7-app`, `s7-storefront` — chạy GitHub Actions miễn phí,
 repo nguồn không tốn phút nào.
 
 ```
 push/PR ở repo nguồn ──webhook──► Cloudflare Worker `s7-builds-relay` (relay/)
         kiểm chữ ký HMAC, lọc nhánh main + paths ──► status "pending" trên commit + workflow_dispatch
-s7-builds: build-image (be|fe) → ghcr.io/szen7dev/s7-<app>:main-<run_id>-<sha7>
+s7-builds: build-image (be|fe|storefront) → ghcr.io/szen7dev/s7-<app>:main-<run_id>-<sha7>
            test-be (gate + test + checklist PR) · ci-app (typecheck/lint/test)
            checklist-index (s7-be: sinh lại docs/CHECKLIST-TONG-QUAN.md từ docs/checklist/ sau khi gộp main)
            ──► status s7-builds/{image,test,checklist,checklist-index,ci,secrets} gửi về đúng commit nguồn
@@ -41,12 +41,12 @@ gh workflow run checklist-index.yml --repo szen7dev/s7-builds -f sha=<full sha m
 
 | Ở đâu | Tên | Là gì |
 |---|---|---|
-| s7-builds (Actions secret) | `SRC_TOKEN` | fine-grained PAT: Contents R + Commit statuses RW trên s7-be/s7-fe/s7-app, Actions RW trên s7-builds |
+| s7-builds (Actions secret) | `SRC_TOKEN` | fine-grained PAT: Contents R + Commit statuses RW trên s7-be/s7-fe/s7-app/s7-storefront, Actions RW trên s7-builds |
 | s7-builds (Actions secret) | `CHECKLIST_TOKEN` | fine-grained PAT **riêng**: CHỈ Contents **RW** trên s7-be — `checklist-index.yml` đẩy commit bảng tổng lên main. Tách khỏi `SRC_TOKEN` để token dùng trong job chạy `npm ci` vẫn chỉ đọc |
 | s7-builds (Actions secret) | `LOG_KEY` | khoá mã hoá log đầy đủ của run đỏ (artifact `logs-encrypted`); bản sao ở máy dev `~/.s7-builds-logkey` |
 | Worker | `GH_TOKEN` | cùng PAT trên |
 | Worker + webhook 3 repo nguồn | `WEBHOOK_SECRET` | chuỗi ký webhook |
-| ghcr package s7-be, s7-fe | Manage Actions access | thêm `s7-builds` quyền **Write** (để `GITHUB_TOKEN` đẩy được ảnh) |
+| ghcr package s7-be, s7-fe, s7-storefront | Manage Actions access | thêm `s7-builds` quyền **Write** (để `GITHUB_TOKEN` đẩy được ảnh) |
 
 PAT có hạn — hết hạn thì mọi commit hiện status ❌ "Không kích được s7-builds (HTTP 401)".
 

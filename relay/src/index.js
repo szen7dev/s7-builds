@@ -23,7 +23,9 @@ const BE_CHECKLIST_PATHS = ['docs/checklist/', 'docs/CHECKLIST-TONG-QUAN.md'];
 const CHECKLIST_BOT_MARK = '[checklist-bot]';
 const FE_IMAGE_PATHS = ['src/', 'public/', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'nginx.conf', 'Dockerfile'];
 // LOI-0018 — `ci/image-paths.mjs` (kiểm độ mới trước khi gắn tag `main-`, reconcile) giữ bản sao; `ci/test/freshness.test.mjs` so khớp.
-export const RELAY_IMAGE_PATHS = { be: BE_IMAGE_PATHS, fe: FE_IMAGE_PATHS, stt: STT_IMAGE_PATHS };
+// s7-storefront (YC-1202): Dockerfile COPY `src/` + `themes/` + package*.json + .npmrc.
+const SF_IMAGE_PATHS = ['src/', 'themes/', 'package.json', 'package-lock.json', '.npmrc', 'Dockerfile'];
+export const RELAY_IMAGE_PATHS = { be: BE_IMAGE_PATHS, fe: FE_IMAGE_PATHS, stt: STT_IMAGE_PATHS, storefront: SF_IMAGE_PATHS };
 
 const PR_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'ready_for_review']);
 
@@ -73,6 +75,8 @@ export function plan(event, p, files = undefined) {
       }
     } else if (repoName === 's7-fe') {
       if (touches(FE_IMAGE_PATHS)) jobs.push({ workflow: 'build-image.yml', repo: repoName, sha, context: 's7-builds/image', inputs: { app: 'fe', sha, ref_name: 'main' } });
+    } else if (repoName === 's7-storefront') {
+      if (touches(SF_IMAGE_PATHS)) jobs.push({ workflow: 'build-image.yml', repo: repoName, sha, context: 's7-builds/image', inputs: { app: 'storefront', sha, ref_name: 'main' } });
     } else if (repoName === 's7-app') {
       jobs.push({ workflow: 'ci-app.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key: 'main' } });
     }

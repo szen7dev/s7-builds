@@ -13,7 +13,7 @@
 import { touchesImage } from './image-paths.mjs';
 
 /**
- * @param {string} app be|fe|stt
+ * @param {string} app be|fe|stt|storefront
  * @param {object} cmp thân JSON của GET /repos/{repo}/compare/{sha}...main
  * @returns {{ latest: boolean, reason: string }}
  */

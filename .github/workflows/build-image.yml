@@ -1,4 +1,4 @@
-# Dựng ảnh Docker cho s7-be / s7-fe / s7-stt rồi đẩy lên ghcr.
+# Dựng ảnh Docker cho s7-be / s7-fe / s7-stt / s7-storefront rồi đẩy lên ghcr.
 #
 # `stt` = worker Giọng nói → Văn bản (Python + faster-whisper, BR-07-155): mã ở `s7-be/workers/stt/`, ảnh RIÊNG
 # `ghcr.io/szen7dev/s7-stt`, status riêng `s7-builds/image-stt` (không đè status ảnh API trên cùng commit).
@@ -29,10 +29,10 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: "be | fe | stt"
+        description: "be | fe | stt | storefront"
         required: true
         type: choice
-        options: [be, fe, stt]
+        options: [be, fe, stt, storefront]
       sha:
         description: "Full commit SHA ở repo nguồn"
         required: true

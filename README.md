@@ -16,6 +16,16 @@ build-image (main) đẩy `sha-<run>-<sha7>` trước, `ci/freshness.mjs` so v�
 reconcile (10 phút/lần): đỉnh main quá 10 phút chưa có status dựng ảnh mà có tệp ảnh đổi ⇒ tự kích build-image
            (webhook trễ/mất). Lượt trùng sau đó bị job `check` của build-image bỏ qua (`-f force=true` để ép dựng lại).
 cleanup: xoá run xanh ngay, run đỏ/huỷ xoá lúc 00:00 (lớp phụ — log đã không chứa mã private).
+worker-window (12:15 và 22:00 giờ VN, từ 05/12/2026): worker Chat (Zalo/Telegram/WhatsApp/Email) CHỈ được cập nhật ở hai khung này —
+           ảnh `main-*` mới nhất khác bản worker đang chạy và mã worker có đổi ⇒ gắn `worker-<run>-<sha7>`. Lượt gộp thường không
+           khởi động lại worker nữa (status ghi "worker đổi — chờ khung 12:15/22:00"). Lý do + luật: `ci/worker-window.mjs`.
+```
+
+## Vá gấp worker Chat (không chờ khung giờ)
+
+```bash
+gh workflow run worker-window.yml --repo szen7dev/s7-builds                                   # đưa ảnh main mới nhất vào worker nếu mã worker đổi
+gh workflow run build-image.yml --repo szen7dev/s7-builds -f app=be -f sha=<full sha> -f force=true -f worker_now=true   # dựng lại + gắn worker ngay
 ```
 
 ## Chạy tay (khi webhook/Worker trục trặc)

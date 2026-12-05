@@ -47,6 +47,11 @@ on:
         required: false
         default: false
         type: boolean
+      worker_now:
+        description: "Vá gấp: gắn tag worker NGAY nếu mã worker đổi (mặc định chờ khung giờ — worker-window.yml)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -100,6 +105,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci"
           curl -fsSL -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
           curl -fsSL -o "$RUNNER_TEMP/ci/freshness.mjs" "$B/freshness.mjs"
+          curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
 
       - name: Status pending
         env:
@@ -183,7 +189,10 @@ jobs:
       # (s7-be#1793 15/11: API có bản sửa, worker vẫn `c06850a` tới khi có commit kế tiếp đụng tệp worker). Nay so từ commit của tag `worker-*`
       # MỚI NHẤT trong kho `$IMAGE-worker` (= bản worker đang chạy) tới HEAD ⇒ mọi thay đổi worker kể từ lần cập nhật worker trước đều được xét.
       # Tra kho lỗi ⇒ quay về `HEAD~1` như cũ (không tự khởi động lại worker mỗi lần gộp); có commit gốc nhưng ngoài lịch sử đã tải ⇒ coi như đổi.
-      - name: Gắn tag worker khi code worker đổi
+      # ⭐ 2026-12-05 (chủ dự án chốt "gom theo khung giờ") — bao đóng import của worker chiếm gần 1/3 mã nguồn ⇒ gần như lượt gộp nào cũng
+      # "đổi worker" ⇒ sáng 05/12 worker khởi động lại 5 lần, mỗi lần dồn tải lên CSDL. Nay lượt gộp thường CHỈ ghi "worker đổi — chờ khung
+      # giờ"; `worker-window.yml` gắn tag lúc 12:15 và 22:00 giờ VN. Vá gấp: chạy tay với `worker_now=true`. Luật ở `ci/worker-window.mjs`.
+      - name: Gắn tag worker khi code worker đổi (chỉ khi vá gấp)
         if: inputs.app == 'be' && inputs.ref_name == 'main' && steps.fresh.outputs.latest == 'true'
         env:
           REG_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -211,14 +220,17 @@ jobs:
               echo "không tra được tag worker — so HEAD~1 như cũ ⇒ $AFFECTED"; WFROM="so HEAD~1 — không tra được tag"
             fi
           fi
-          if [ "$AFFECTED" != "no" ]; then
+          read -r TAGNOW WHY <<<"$(node "$RUNNER_TEMP/ci/worker-window.mjs" push "$AFFECTED" "${{ inputs.worker_now }}")"
+          if [ "$TAGNOW" = yes ]; then
             WTAG="worker-${{ github.run_id }}-${SRC_SHA::7}"
             # ⭐ 2026-11-13 — gắn THÊM vào kho riêng `$IMAGE-worker` (ghcr.io/szen7dev/s7-be-worker). Hai alias ImageUpdater dùng CHUNG imageName
             # `s7-be` ⇒ write-back chỉ giữ alias sau (worker), dòng main đứng yên (deploy BE tắc 04:29→, 5 bản chưa lên). Kho riêng ⇒ hai imageName
             # khác nhau. Giữ tag ở kho cũ trong lúc chuyển (GitOps đổi alias sang kho mới rồi mới bỏ).
             quiet worker-tag docker buildx imagetools create -t "$IMAGE:$WTAG" -t "$IMAGE-worker:$WTAG" "$IMAGE:${{ steps.meta.outputs.tag }}" \
               || { set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} — gắn tag worker lỗi"; exit 1; }
-            set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} + $WTAG (worker đổi, ${WFROM:-không so được})"
+            set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} + $WTAG (vá gấp worker, ${WFROM:-không so được})"
+          elif [ "$WHY" = cho_khung_gio ]; then
+            set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} (worker đổi — chờ khung 12:15/22:00, ${WFROM:-không so được})"
           else
             set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} (worker không đổi, ${WFROM:-không so được})"
           fi

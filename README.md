@@ -7,7 +7,8 @@ repo nguồn không tốn phút nào.
 push/PR ở repo nguồn ──webhook──► Cloudflare Worker `s7-builds-relay` (relay/)
         kiểm chữ ký HMAC, lọc nhánh main + paths ──► status "pending" trên commit + workflow_dispatch
 s7-builds: build-image (be|fe|storefront) → ghcr.io/szen7dev/s7-<app>:main-<run_id>-<sha7>
-           test-be (gate + test + checklist PR) · ci-app (typecheck/lint/test)
+           test-be (5 job song song: gate + test chia 4 phần `--test-shard`, trần 30 phút/phần; job ket-qua gom
+           ⇒ một status s7-builds/test; phần đỏ/quá giờ thêm status s7-builds/test-<phần> mang tên tệp đỏ) · ci-app (typecheck/lint/test)
            checklist-index (s7-be: sinh lại docs/CHECKLIST-TONG-QUAN.md từ docs/checklist/ sau khi gộp main)
            ──► status s7-builds/{image,test,checklist,checklist-index,ci,secrets} gửi về đúng commit nguồn
 ImageUpdater (s7-kubernetes-prod) nhận tag mới → ArgoCD rollout — phía GitOps không đổi gì.

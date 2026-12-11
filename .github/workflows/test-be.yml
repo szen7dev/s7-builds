@@ -172,10 +172,11 @@ jobs:
           echo "test $PHAN/$SO_PHAN: pass ${P:-?} · fail ${F:-?}"
           echo "${P:-?} ${F:-?}" > "$RUNNER_TEMP/so-bai"
           if [ "$rc" != 0 ]; then
-            # Tên FILE test đỏ: dòng `location:` ngay sau mỗi `not ok` cấp ngoài cùng của TAP.
+            # Tên FILE test đỏ: dòng `location:` ngay sau mỗi `not ok` cấp ngoài cùng của TAP. Bỏ `test/` và
+            # `.test.js` — mô tả status chỉ 140 ký tự, đủ tên tệp quan trọng hơn tiền tố lặp lại.
             BAD=$(awk '/^not ok /{f=1;next} f&&/^  location:/{print;f=0}' "$LOGDIR/test.log" \
-              | sed -E "s#.*/test/#test/#; s#:[0-9]+:[0-9]+'\$##" | sort -u | paste -sd, -)
-            set_desc "phần $PHAN/$SO_PHAN fail ${F:-?}: ${BAD:-xem log mã hoá}"
+              | sed -E "s#.*/test/##; s#:[0-9]+:[0-9]+'\$##; s#\.test\.js\$##" | sort -u | paste -sd, -)
+            set_desc "$PHAN/$SO_PHAN fail ${F:-?}: ${BAD:-xem log mã hoá}"
             exit 1
           fi
           set_desc "phần $PHAN/$SO_PHAN xanh (pass ${P:-?})"

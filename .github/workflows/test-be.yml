@@ -2,6 +2,13 @@
 # 2026-11-08: BỎ job `checklist` — chủ dự án chuyển ghi nhận yêu cầu sang Grow Lab (s7-be CLAUDE.md), không ép checklist git nữa.
 # Thay cho `test.yml` + `checklist.yml` cũ chạy trong repo private (≈ 4.500 phút tính phí/tuần).
 #
+# 2026-12-11 (s7-be YC-1266, chủ dự án chốt "chia 4 phần chạy song song"): bộ test ~1.037 tệp / ~10.000 bài
+# chạy tuần tự mất 35 phút (run 48696032060: test 2079 giây) tới hơn 45 phút ⇒ đụng trần 45 phút, bị giết,
+# `s7-builds/test` của main không ra được success. Nay chia thành 5 job song song, mỗi job một runner
+# + một MongoDB riêng: `gate` và 4 phần test (`node --test --test-shard=k/4`, Node chia tệp xoay vòng theo
+# thứ tự). Job `ket-qua` gom kết quả và gửi MỘT status `s7-builds/test` như trước (relay, Grow Lab, người
+# đọc không phải đổi gì). Phần nào đỏ/quá giờ thì gửi thêm status riêng `s7-builds/test-<phần>` mang tên tệp đỏ.
+#
 # Kích bởi Worker `s7-builds-relay`: push main (đổi src/scripts/test/...) và mọi PR mở/cập nhật.
 # Chạy tay:  gh workflow run test-be.yml --repo szen7dev/s7-builds -f sha=<full sha> [-f base=main]
 #
@@ -10,6 +17,7 @@
 # ⚠️ Repo PUBLIC — output gate/test (đường dẫn + dòng mã private, tên collection, tên nhánh) KHÔNG
 # in ra log: xem `ci/lib.sh`. Tên file test đỏ chỉ gửi về status trên commit private. SRC_TOKEN chỉ
 # cấp cho checkout/fetch/status — `npm ci` (script cài đặt của thư viện) không đọc được.
+# Artifact `dem-<phần>` chỉ chứa nhãn phần + trạng thái + số pass/fail (không tên tệp) — để job gom cộng số.
 name: test-be
 
 on:
@@ -41,14 +49,22 @@ env:
   SRC_REPO: szen7dev/s7-be
   SRC_SHA: ${{ inputs.sha }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  # Số phần test — đổi thì sửa CẢ danh sách `part` của matrix bên dưới.
+  SO_PHAN: 4
 
 jobs:
   backend:
     if: github.repository == 'szen7dev/s7-builds'
     runs-on: ubuntu-24.04
-    # ⚠️ LOI-0019: bộ test ~8.900 bài chạy 22–29 phút — trần 30 nằm NGAY TRÊN khoảng đó, nên một
-    # runner chạy chậm hơn thường ngày là PR bị giết giữa chừng. Giữ khớp với TRAN_PHUT ở bước cuối.
-    timeout-minutes: 45
+    strategy:
+      # Một phần đỏ KHÔNG huỷ các phần khác — cần đủ danh sách tệp đỏ của cả bộ trong một lần chạy.
+      fail-fast: false
+      matrix:
+        part: [gate, 1, 2, 3, 4]
+    name: ${{ matrix.part == 'gate' && 'gate' || format('test {0}/4', matrix.part) }}
+    # ⚠️ LOI-0019: trần phải cách xa thời gian chạy thường ngày. Một phần ≈ 1/4 bộ test (cả bộ 35–45 phút
+    # ⇒ ~9–12 phút/phần) ⇒ trần 30. Giữ khớp với TRAN_PHUT ở bước "Status phần".
+    timeout-minutes: 30
     steps:
       - name: Nạp ci/lib.sh
         run: |
@@ -56,9 +72,10 @@ jobs:
           date +%s > "$RUNNER_TEMP/bat-dau"   # mốc để bước cuối biết là quá giờ hay bị lần chạy mới đẩy ra
 
       - name: Status pending
+        if: matrix.part == 'gate'
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
-        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" s7-builds/test pending "Đang chạy gate + test" "$RUN_URL"
+        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" s7-builds/test pending "Đang chạy gate + test (4 phần song song)" "$RUN_URL"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -70,6 +87,7 @@ jobs:
 
       # Gate so đặc tả với nhánh main ⇒ cần lịch sử + ref `main`. Fetch IM LẶNG (checkout với
       # fetch-depth: 0 in tên MỌI nhánh ra log công khai); token chỉ sống trong lệnh này.
+      # Các phần test cũng lấy (vài giây): trước khi chia, test chạy sau bước này — giữ y môi trường cũ.
       - name: Lấy lịch sử + nhánh main
         env:
           T: ${{ secrets.SRC_TOKEN }}
@@ -124,22 +142,44 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env.test
           cp .env.test .env
 
-      - name: Gate + test
+      - name: Gate
+        if: matrix.part == 'gate'
         run: |
           . "$RUNNER_TEMP/lib.sh"
           quiet gate npm run gate || { set_desc "Gate đỏ — log mã hoá trong artifact của run"; exit 1; }
-          rc=0; quiet test npm test || rc=$?
-          P=$(grep -E '^# pass ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
-          F=$(grep -E '^# fail ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
-          echo "test: pass ${P:-?} · fail ${F:-?}"
-          if [ "$rc" != 0 ]; then
-            # Tên FILE test đỏ: dòng `location:` ngay sau mỗi `not ok` cấp ngoài cùng của TAP.
-            BAD=$(awk '/^not ok /{f=1;next} f&&/^  location:/{print;f=0}' "$LOGDIR/test.log" \
-              | sed -E "s#.*/test/#test/#; s#:[0-9]+:[0-9]+'\$##" | sort -u | paste -sd, -)
-            set_desc "fail ${F:-?}: ${BAD:-xem log mã hoá}"
+          set_desc "Gate xanh"
+
+      # Lệnh test = đúng script `test` của s7-be + `--test-shard`. Không gọi `npm test -- …` được: npm nối
+      # cờ vào SAU danh sách tệp, Node coi đó là tên tệp. Nên kiểm script `test` vẫn đúng như dưới — s7-be
+      # đổi script mà quên sửa ở đây thì báo đỏ rõ ràng thay vì chạy lệch im lặng.
+      - name: Test phần ${{ matrix.part }}/4
+        if: matrix.part != 'gate'
+        env:
+          PHAN: ${{ matrix.part }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          MONG_DOI='node --env-file=.env.test --test --test-concurrency=1 test/*.test.js'
+          THAT="$(node -p 'require("./package.json").scripts.test')"
+          if [ "$THAT" != "$MONG_DOI" ]; then
+            echo "✖ script test của s7-be đã đổi — cập nhật lệnh chia phần trong test-be.yml"
+            set_desc "script test của s7-be khác lệnh chia phần trong s7-builds/test-be.yml — cần sửa workflow"
             exit 1
           fi
-          set_desc "Gate + test xanh (pass ${P:-?})"
+          rc=0
+          quiet test node --env-file=.env.test --test --test-concurrency=1 --test-shard="$PHAN/$SO_PHAN" test/*.test.js || rc=$?
+          P=$(grep -E '^# pass ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
+          F=$(grep -E '^# fail ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
+          echo "test $PHAN/$SO_PHAN: pass ${P:-?} · fail ${F:-?}"
+          echo "${P:-?} ${F:-?}" > "$RUNNER_TEMP/so-bai"
+          if [ "$rc" != 0 ]; then
+            # Tên FILE test đỏ: dòng `location:` ngay sau mỗi `not ok` cấp ngoài cùng của TAP. Bỏ `test/` và
+            # `.test.js` — mô tả status chỉ 140 ký tự, đủ tên tệp quan trọng hơn tiền tố lặp lại.
+            BAD=$(awk '/^not ok /{f=1;next} f&&/^  location:/{print;f=0}' "$LOGDIR/test.log" \
+              | sed -E "s#.*/test/##; s#:[0-9]+:[0-9]+'\$##; s#\.test\.js\$##" | sort -u | paste -sd, -)
+            set_desc "$PHAN/$SO_PHAN fail ${F:-?}: ${BAD:-xem log mã hoá}"
+            exit 1
+          fi
+          set_desc "phần $PHAN/$SO_PHAN xanh (pass ${P:-?})"
 
       - name: Đóng gói log (mã hoá)
         if: failure()
@@ -153,29 +193,99 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
-          name: logs-encrypted
+          name: logs-encrypted-${{ matrix.part }}
           path: ${{ runner.temp }}/logs.enc
           retention-days: 1
           if-no-files-found: ignore
 
-      - name: Status kết quả
+      # Phần đỏ/quá giờ/bị huỷ ⇒ status riêng `s7-builds/test-<phần>` mang chi tiết (tên tệp đỏ chỉ đi về commit
+      # private). Phần xanh không gửi gì — commit chỉ có thêm status khi có chuyện cần xem.
+      # Ghi `dem-<phần>`: "<phần> <trạng thái> <pass> <fail>" cho job gom.
+      - name: Status phần
         if: always()
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+          PHAN: ${{ matrix.part }}
+          TRANG_THAI: ${{ job.status }}
         run: |
           . "$RUNNER_TEMP/lib.sh"
           # ⚠️ LOI-0019: GitHub báo job.status = cancelled cho CẢ HAI đường — bị lần chạy mới đẩy ra, VÀ
           # bị chính CI giết vì quá giờ. Phân biệt bằng thời gian chạy: chạm trần ⇒ nói chắc là quá giờ.
-          # Còn lại KHÔNG khẳng định lý do (s7-be YC-0265): "có lần chạy mới hơn" là đoán — job còn bị huỷ vì
-          # người bấm huỷ, hàng đợi, hết hạn mức. Nói chắc một điều chưa kiểm đã làm mất thời gian thật khi truy PR đỏ.
-          TRAN_PHUT=45   # giữ khớp với timeout-minutes của job
-          if [ "${{ job.status }}" = cancelled ]; then
+          # Còn lại KHÔNG khẳng định lý do (s7-be YC-0265).
+          TRAN_PHUT=30   # giữ khớp với timeout-minutes của job
+          ly_do="$TRANG_THAI"
+          if [ "$TRANG_THAI" = cancelled ]; then
             batdau="$(cat "$RUNNER_TEMP/bat-dau" 2>/dev/null || echo 0)"
             phut=$(( ( $(date +%s) - batdau ) / 60 ))
             if [ "$batdau" -gt 0 ] && [ "$phut" -ge $(( TRAN_PHUT - 2 )) ]; then
-              set_desc "QUÁ GIỜ: chạy $phut phút, CI tự giết ở trần $TRAN_PHUT phút — KHÔNG phải do lần chạy mới"
+              ly_do=quagio
+              set_desc "QUÁ GIỜ phần $PHAN: chạy $phut phút, CI tự giết ở trần $TRAN_PHUT phút — KHÔNG phải do lần chạy mới"
             else
-              set_desc "Bị huỷ giữa chừng, chưa biết gate/test ra sao. Chạy lại để biết."
+              set_desc "Phần $PHAN bị huỷ giữa chừng, chưa biết kết quả. Chạy lại để biết."
             fi
           fi
-          status "$SRC_REPO" "$SRC_SHA" s7-builds/test "$(job_state "${{ job.status }}")" "Gate/test đỏ" "$RUN_URL"
+          mkdir -p "$RUNNER_TEMP/dem"
+          echo "$PHAN $ly_do $(cat "$RUNNER_TEMP/so-bai" 2>/dev/null || echo '- -')" > "$RUNNER_TEMP/dem/$PHAN.txt"
+          if [ "$TRANG_THAI" != success ]; then
+            status "$SRC_REPO" "$SRC_SHA" "s7-builds/test-$PHAN" "$(job_state "$TRANG_THAI")" "Phần $PHAN đỏ" "$RUN_URL"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: dem-${{ matrix.part }}
+          path: ${{ runner.temp }}/dem/
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # Gom 5 job ⇒ MỘT status `s7-builds/test`. `always()` để chạy cả khi phần nào đó đỏ hay bị huỷ.
+  ket-qua:
+    if: always() && github.repository == 'szen7dev/s7-builds'
+    needs: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Nạp ci/lib.sh
+        run: curl -fsSL -o "$RUNNER_TEMP/lib.sh" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/lib.sh"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          pattern: dem-*
+          path: ${{ runner.temp }}/dem
+          merge-multiple: true
+
+      - name: Status kết quả
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+          KQ: ${{ needs.backend.result }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          cat "$RUNNER_TEMP"/dem/*.txt 2>/dev/null | sort > "$RUNNER_TEMP/dem.txt" || true
+          cat "$RUNNER_TEMP/dem.txt"
+          # Cột: phần · trạng thái (success|failure|cancelled|quagio) · pass · fail
+          P=$(awk '$3 ~ /^[0-9]+$/ {s+=$3} END {print s+0}' "$RUNNER_TEMP/dem.txt")
+          F=$(awk '$4 ~ /^[0-9]+$/ {s+=$4} END {print s+0}' "$RUNNER_TEMP/dem.txt")
+          DO=$(awk '$2=="failure" {print $1}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
+          QUA=$(awk '$2=="quagio" {print $1}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
+          XONG=$(awk '$2=="success"' "$RUNNER_TEMP/dem.txt" | wc -l)
+          case "$KQ" in
+            success)
+              if [ "$XONG" -ne $(( SO_PHAN + 1 )) ]; then
+                # Không tin "success" khi thiếu dòng đếm của phần nào — thà báo đỏ còn hơn xanh giả.
+                set_desc "Thiếu kết quả phần ($XONG/$(( SO_PHAN + 1 )) phần báo về) — chạy lại"; state=failure
+              else
+                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)"; state=success
+              fi ;;
+            failure)
+              set_desc "Đỏ ở phần ${DO:-?}${QUA:+; quá giờ: $QUA} (pass $P · fail $F) — chi tiết ở status s7-builds/test-<phần>"; state=failure ;;
+            *)
+              # cancelled/skipped: chưa biết mã ra sao ⇒ pending (ci/lib.sh job_state, s7-be YC-0265).
+              if [ -n "$QUA" ]; then
+                set_desc "QUÁ GIỜ ở phần $QUA (trần 30 phút/phần) — xem status s7-builds/test-<phần>"
+              else
+                set_desc "Bị huỷ giữa chừng, chưa biết gate/test ra sao. Chạy lại để biết."
+              fi
+              state=pending ;;
+          esac
+          status "$SRC_REPO" "$SRC_SHA" s7-builds/test "$state" "Gate/test đỏ" "$RUN_URL"

@@ -72,10 +72,19 @@ test('PR BE → test kèm base + key', () => {
   const [j] = plan('pull_request', pr('s7-be', 'synchronize'));
   assert.deepEqual(j.inputs, { sha: 'b'.repeat(40), base: 'main', key: 'pr-7' });
 });
-test('PR closed / PR FE / PR từ fork → bỏ qua', () => {
+test('PR closed / PR từ fork → bỏ qua', () => {
   assert.deepEqual(plan('pull_request', pr('s7-be', 'closed')), []);
-  assert.deepEqual(plan('pull_request', pr('s7-fe', 'opened')), []);
+  assert.deepEqual(plan('pull_request', pr('s7-fe', 'closed')), []);
   assert.deepEqual(plan('pull_request', pr('s7-be', 'opened', 'evil/s7-be')), []);
+  assert.deepEqual(plan('pull_request', pr('s7-fe', 'opened', 'evil/s7-fe')), []);
+});
+// YC-1289: trước đây PR s7-fe không chạy gì — gate (cả cổng cóc cách YC-1286) chỉ chạy khi phiên tự nhớ chạy.
+test('PR FE → ci-fe kèm key, status s7-builds/ci', () => {
+  const jobs = plan('pull_request', pr('s7-fe', 'synchronize'));
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].workflow, 'ci-fe.yml');
+  assert.equal(jobs[0].context, 's7-builds/ci');
+  assert.deepEqual(jobs[0].inputs, { sha: 'b'.repeat(40), key: 'pr-7' });
 });
 
 test('chữ ký sai → 401, đúng (ping) → 200', async () => {

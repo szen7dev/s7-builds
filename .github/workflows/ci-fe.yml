@@ -1,10 +1,9 @@
-# Kiểm tra PR s7-fe: `npm run gate` (gồm cổng cóc cách YC-1286) + `npm run build` (tsc -b + vite + trần bundle).
+# Kiểm tra PR s7-fe: `npm run gate` (gồm cổng cóc cách YC-1286) + `npm run build` (tsc -b + vite + trần bundle) + `npm test`.
 # YC-1289, 12/12/2026: trước đây PR s7-fe KHÔNG chạy gì — gate chỉ chạy khi phiên tự nhớ chạy, và ảnh prod
 # chỉ dựng SAU khi gộp (lỗi kiểu lọt vào main là chặn deploy của mọi phiên, xem s7-fe#1952/#1953).
 #
-# Cố ý CHƯA chạy `npm test`: 12/12 main có sẵn 2 bài đỏ (Đăng xuất trong Cài đặt tài khoản; dải gắn ở cửa
-# vào Shell). Thêm vào bây giờ thì PR nào cũng đỏ ⇒ người ta học cách lờ status đỏ. 🗑️ Sửa xong 2 bài đó
-# thì thêm bước `quiet test npm test` vào đây.
+# `npm test` thêm từ YC-1290 (12/12/2026), sau khi sửa 2 bài đỏ sẵn trên main (s7-fe#2502). Tên tệp test đỏ
+# đưa lên status (commit private) như test-be.yml.
 #
 # Kích bởi Worker `s7-builds-relay` khi PR s7-fe mở/cập nhật. Chạy tay:
 #   gh workflow run ci-fe.yml --repo szen7dev/s7-builds -f sha=<full sha>
@@ -50,7 +49,7 @@ jobs:
       - name: Status pending
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
-        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" s7-builds/ci pending "Đang chạy gate + build" "$RUN_URL"
+        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" s7-builds/ci pending "Đang chạy gate + build + test" "$RUN_URL"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -88,8 +87,17 @@ jobs:
           fi
           # Trên Mac `tsc -b` từng hết heap mặc định (YC-1198) ⇒ nâng trần cho chắc.
           NODE_OPTIONS=--max-old-space-size=8192 quiet build npm run build || FAIL="$FAIL build"
+          rc=0; quiet test npm test || rc=$?
+          P=$(grep -E '^# pass ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
+          F=$(grep -E '^# fail ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
+          echo "test: pass ${P:-?} · fail ${F:-?}"
+          if [ "$rc" != 0 ]; then
+            BAD=$(awk '/^not ok /{f=1;next} f&&/^  location:/{print;f=0}' "$LOGDIR/test.log" \
+              | sed -E "s#.*/scripts/#scripts/#; s#:[0-9]+:[0-9]+'\$##" | sort -u | paste -sd, -)
+            FAIL="$FAIL test(fail ${F:-?}: ${BAD:-xem log})"
+          fi
           if [ -n "$FAIL" ]; then set_desc "CI đỏ:$FAIL"; exit 1; fi
-          set_desc "Gate + build xanh"
+          set_desc "Gate + build + test xanh (pass ${P:-?})"
 
       - name: Đóng gói log (mã hoá)
         if: failure()

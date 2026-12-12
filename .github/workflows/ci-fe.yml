@@ -1,0 +1,116 @@
+# Kiểm tra PR s7-fe: `npm run gate` (gồm cổng cóc cách YC-1286) + `npm run build` (tsc -b + vite + trần bundle).
+# YC-1289, 12/12/2026: trước đây PR s7-fe KHÔNG chạy gì — gate chỉ chạy khi phiên tự nhớ chạy, và ảnh prod
+# chỉ dựng SAU khi gộp (lỗi kiểu lọt vào main là chặn deploy của mọi phiên, xem s7-fe#1952/#1953).
+#
+# Cố ý CHƯA chạy `npm test`: 12/12 main có sẵn 2 bài đỏ (Đăng xuất trong Cài đặt tài khoản; dải gắn ở cửa
+# vào Shell). Thêm vào bây giờ thì PR nào cũng đỏ ⇒ người ta học cách lờ status đỏ. 🗑️ Sửa xong 2 bài đó
+# thì thêm bước `quiet test npm test` vào đây.
+#
+# Kích bởi Worker `s7-builds-relay` khi PR s7-fe mở/cập nhật. Chạy tay:
+#   gh workflow run ci-fe.yml --repo szen7dev/s7-builds -f sha=<full sha>
+# Kết quả: status `s7-builds/ci` trên commit nguồn.
+#
+# ⚠️ Repo PUBLIC — output gate/build (trích mã private) KHÔNG in ra log: xem `ci/lib.sh`.
+# SRC_TOKEN chỉ cấp cho checkout/fetch/status — `npm ci` không đọc được.
+name: ci-fe
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit SHA ở s7-fe"
+        required: true
+        type: string
+      key:
+        description: "Khoá gom run (pr-<số>) — run cũ cùng khoá bị huỷ"
+        required: false
+        default: manual
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-fe-${{ inputs.key }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'szen7dev/s7-builds'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SRC_REPO: szen7dev/s7-fe
+      SRC_SHA: ${{ inputs.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Nạp ci/lib.sh
+        run: curl -fsSL -o "$RUNNER_TEMP/lib.sh" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/lib.sh"
+
+      - name: Status pending
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" s7-builds/ci pending "Đang chạy gate + build" "$RUN_URL"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SRC_TOKEN }}
+          persist-credentials: false
+          show-progress: false
+
+      # Cổng cóc cách so với `origin/main` (tệp nhánh có sửa + mốc trên main) ⇒ cần lịch sử + ref main.
+      # Fetch IM LẶNG như test-be.yml; token chỉ sống trong lệnh này.
+      - name: Lấy lịch sử + nhánh main
+        env:
+          T: ${{ secrets.SRC_TOKEN }}
+        run: |
+          H="$(printf 'x-access-token:%s' "$T" | base64 -w0)"; echo "::add-mask::$H"
+          git -c http.extraheader="AUTHORIZATION: basic $H" fetch -q --no-tags --unshallow origin \
+            '+refs/heads/main:refs/remotes/origin/main'
+          echo "✔ đã lấy lịch sử"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Cài đặt + gate + build
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          quiet npm-ci npm ci --no-audit --no-fund || { set_desc "npm ci lỗi"; exit 1; }
+          FAIL=""
+          if ! quiet gate npm run gate; then
+            # Dòng ❌ đầu tiên đưa lên status (commit private) để biết ngay đỏ vì đâu, khỏi giải mã log.
+            FIRST=$(grep -m1 -E '❌' "$LOGDIR/gate.log" | sed -E 's/^ *❌ *//')
+            FAIL="$FAIL gate${FIRST:+: $FIRST}"
+          fi
+          # Trên Mac `tsc -b` từng hết heap mặc định (YC-1198) ⇒ nâng trần cho chắc.
+          NODE_OPTIONS=--max-old-space-size=8192 quiet build npm run build || FAIL="$FAIL build"
+          if [ -n "$FAIL" ]; then set_desc "CI đỏ:$FAIL"; exit 1; fi
+          set_desc "Gate + build xanh"
+
+      - name: Đóng gói log (mã hoá)
+        if: failure()
+        env:
+          LOG_KEY: ${{ secrets.LOG_KEY }}
+        run: . "$RUNNER_TEMP/lib.sh" && pack_logs
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: logs-encrypted
+          path: ${{ runner.temp }}/logs.enc
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Status kết quả
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          # Huỷ ⇒ `pending`, và KHÔNG đoán lý do (xem `job_state` ở ci/lib.sh).
+          [ "${{ job.status }}" = cancelled ] && set_desc "Bị huỷ giữa chừng, chưa biết CI ra sao. Chạy lại để biết."
+          status "$SRC_REPO" "$SRC_SHA" s7-builds/ci "$(job_state "${{ job.status }}")" "CI đỏ" "$RUN_URL"

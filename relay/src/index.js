@@ -92,6 +92,9 @@ export function plan(event, p, files = undefined) {
     const key = `pr-${pr.number}`;
     if (repoName === 's7-be') {
       jobs.push({ workflow: 'test-be.yml', repo: repoName, sha, context: 's7-builds/test', inputs: { sha, base: pr.base.ref, key } });
+    } else if (repoName === 's7-fe') {
+      // YC-1289: gate (gồm cổng cóc cách YC-1286) + build kiểm kiểu/trần bundle cho mọi PR FE.
+      jobs.push({ workflow: 'ci-fe.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } });
     } else if (repoName === 's7-app') {
       jobs.push({ workflow: 'ci-app.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } });
     }

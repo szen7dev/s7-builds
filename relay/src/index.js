@@ -47,6 +47,11 @@ export default {
     // thừa + rollout worker giết lượt chép lời đang chạy). Lỗi API ⇒ quay về danh sách theo commit như cũ.
     const files = event === 'push' ? await compareFiles(env, payload) : undefined;
     const jobs = plan(event, payload, files);
+    const repoName = payload.repository?.name;
+    if (event === 'push' && payload.ref === 'refs/heads/main' && !payload.deleted && RERUN_PATHS[repoName]) {
+      const prs = await openPrs(env, payload.repository.full_name, repoName === 's7-be');
+      jobs.push(...rerunPlan(payload.repository, files === undefined ? changedFiles(payload) : files, prs, payload.after));
+    }
     const results = [];
     for (const job of jobs) results.push(await dispatch(env, job));
     // GitHub ghi lại thân trả lời ở mục "Recent Deliveries" của webhook — xem ở đó khi cần soi.
@@ -88,18 +93,72 @@ export function plan(event, p, files = undefined) {
     if (!PR_ACTIONS.has(p.action) || pr?.state !== 'open') return jobs;
     // Chỉ PR nội bộ (repo private, không có fork) — chặn phòng hờ nếu sau này có fork.
     if (pr.head?.repo?.full_name !== p.repository?.full_name) return jobs;
-    const sha = pr.head.sha;
-    const key = `pr-${pr.number}`;
-    if (repoName === 's7-be') {
-      jobs.push({ workflow: 'test-be.yml', repo: repoName, sha, context: 's7-builds/test', inputs: { sha, base: pr.base.ref, key } });
-    } else if (repoName === 's7-fe') {
-      // YC-1289: gate (gồm cổng cóc cách YC-1286) + build kiểm kiểu/trần bundle cho mọi PR FE.
-      jobs.push({ workflow: 'ci-fe.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } });
-    } else if (repoName === 's7-app') {
-      jobs.push({ workflow: 'ci-app.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } });
-    }
+    jobs.push(...prJobs(repoName, pr));
   }
   return jobs;
+}
+
+// Job CI của một PR — dùng chung cho sự kiện PR và lần chạy lại khi main đổi (`rerunPlan`).
+function prJobs(repoName, pr) {
+  const sha = pr.head.sha;
+  const key = `pr-${pr.number}`;
+  if (repoName === 's7-be') return [{ workflow: 'test-be.yml', repo: repoName, sha, context: 's7-builds/test', inputs: { sha, base: pr.base.ref, key } }];
+  // YC-1289: gate (gồm cổng cóc cách YC-1286) + build kiểm kiểu/trần bundle cho mọi PR FE.
+  if (repoName === 's7-fe') return [{ workflow: 'ci-fe.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } }];
+  if (repoName === 's7-app') return [{ workflow: 'ci-app.yml', repo: repoName, sha, context: 's7-builds/ci', inputs: { sha, key } }];
+  return [];
+}
+
+// YC-1303 (13/12/2026) — main đổi ⇒ chạy lại CI các PR đang mở. Status xanh của PR được tính trên main LÚC ĐÓ; main
+// chạy tiếp thì xanh ấy cũ đi mà vẫn đứng nguyên. Sự cố: s7-fe#2541 xanh 14:39 trên main cũ, #2540 gộp trước, gộp #2541
+// 17:53 ⇒ main FE không build (trùng biến `chatMinutes`), kẹt deploy 4 commit ~25 phút. Git ghép êm — không xung đột chữ.
+// Chạy lại thì job PR ghép main mới (ci/lib.sh `merge_main`) ⇒ status về pending rồi đỏ trước khi ai kịp gộp.
+// FE: MỌI PR (lỗi kiểu nằm ở tệp khác vẫn vỡ; một lượt ~2,5 phút). BE: chỉ PR trùng tệp — một lượt ~10 phút × 5 máy,
+// BE không có kiểm kiểu nên PR không trùng tệp hiếm khi vỡ vì main đổi. s7-app: chưa làm (ít PR).
+export const MAX_RERUN = 10; // Worker free: 50 lời gọi con/yêu cầu; mỗi PR ≤ 3 (tệp + dispatch + status).
+const RERUN_PATHS = { 's7-fe': [...FE_IMAGE_PATHS, 'scripts/'], 's7-be': BE_TEST_PATHS };
+export function rerunPlan(repository, mainFiles, prs, mainSha) {
+  const repoName = repository?.name;
+  const paths = RERUN_PATHS[repoName];
+  if (!paths) return [];
+  const hit = (f) => paths.some((x) => (x.endsWith('/') ? f.startsWith(x) : f === x));
+  const relevant = mainFiles === null ? null : (mainFiles ?? []).filter(hit);
+  if (relevant && relevant.length === 0) return [];
+  const jobs = [];
+  for (const pr of prs) {
+    if (jobs.length >= MAX_RERUN) break;
+    if (pr.draft || pr.base?.ref !== 'main' || pr.head?.repo?.full_name !== repository.full_name) continue;
+    if (repoName === 's7-be' && relevant && pr.files && !pr.files.some((f) => relevant.includes(f))) continue;
+    for (const j of prJobs(repoName, pr)) jobs.push({ ...j, description: `main vừa đổi (${String(mainSha).slice(0, 7)}) — chạy lại CI trên bản ghép main mới` });
+  }
+  return jobs;
+}
+
+// PR đang mở nhắm main (mới cập nhật trước). BE kèm danh sách tệp để lọc trùng; lỗi/quá 100 tệp ⇒ files null (coi như trùng).
+export async function openPrs(env, repo, withFiles, fetchImpl = fetch) {
+  const get = (path) => fetchImpl(`https://api.github.com/${path}`, { headers: ghHeaders(env) });
+  const res = await get(`repos/${repo}/pulls?state=open&base=main&sort=updated&direction=desc&per_page=${MAX_RERUN}`);
+  if (!res.ok) return [];
+  const prs = await res.json();
+  if (withFiles) {
+    for (const pr of prs) {
+      try {
+        const r = await get(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+        const list = r.ok ? (await r.json()).map((f) => f.filename) : null;
+        pr.files = list && list.length < 100 ? list : null;
+      } catch { pr.files = null; }
+    }
+  }
+  return prs;
+}
+
+function ghHeaders(env) {
+  return {
+    authorization: `Bearer ${env.GH_TOKEN}`,
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 's7-builds-relay',
+  };
 }
 
 // Tệp đổi trong một lần push. null = không chắc (không có danh sách commit) → coi như đổi tất cả, thà build thừa
@@ -142,7 +201,7 @@ async function dispatch(env, job) {
   await gh(env, `repos/${OWNER}/${job.repo}/statuses/${job.sha}`, {
     state: ok ? 'pending' : 'error',
     context: job.context,
-    description: ok ? 'Đã xếp hàng ở s7-builds' : `Không kích được s7-builds (HTTP ${res.status})`,
+    description: ok ? (job.description ?? 'Đã xếp hàng ở s7-builds') : `Không kích được s7-builds (HTTP ${res.status})`,
     target_url: `https://github.com/${BUILDS_REPO}/actions/workflows/${job.workflow}`,
   });
   return { workflow: job.workflow, inputs: job.inputs, ok, status: res.status, error: ok ? undefined : await res.text() };

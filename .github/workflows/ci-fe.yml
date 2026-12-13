@@ -70,6 +70,12 @@ jobs:
             '+refs/heads/main:refs/remotes/origin/main'
           echo "✔ đã lấy lịch sử"
 
+      # YC-1303 — PR: kiểm bản ĐÃ GHÉP main mới nhất, không phải đầu nhánh (lý do + bẫy ở ci/lib.sh `merge_main`).
+      # Xung đột ⇒ đỏ ngay. Main đổi sau đó ⇒ relay chạy lại job này (relay/src/index.js `rerunPlan`).
+      - name: Ghép main mới nhất
+        if: startsWith(inputs.key, 'pr-')
+        run: . "$RUNNER_TEMP/lib.sh" && merge_main
+
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
@@ -97,7 +103,8 @@ jobs:
             FAIL="$FAIL test(fail ${F:-?}: ${BAD:-xem log})"
           fi
           if [ -n "$FAIL" ]; then set_desc "CI đỏ:$FAIL"; exit 1; fi
-          set_desc "Gate + build + test xanh (pass ${P:-?})"
+          MM=$(cat "$RUNNER_TEMP/merged-main" 2>/dev/null || true)
+          set_desc "Gate + build + test xanh (pass ${P:-?})${MM:+ · đã ghép main $MM}"
 
       - name: Đóng gói log (mã hoá)
         if: failure()

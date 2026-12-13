@@ -99,6 +99,12 @@ jobs:
           git show-ref --verify --quiet refs/heads/main || git branch -q main origin/main
           echo "✔ đã lấy lịch sử"
 
+      # YC-1303 — PR: kiểm bản ĐÃ GHÉP main mới nhất, không phải đầu nhánh (lý do + bẫy ở ci/lib.sh `merge_main`).
+      # Xung đột ⇒ đỏ ngay. Main đổi sau đó ⇒ relay chạy lại job này (relay/src/index.js `rerunPlan`).
+      - name: Ghép main mới nhất
+        if: inputs.base != ''
+        run: . "$RUNNER_TEMP/lib.sh" && merge_main
+
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
@@ -272,6 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
           KQ: ${{ needs.backend.result }}
+          GHEP: ${{ inputs.base != '' && '1' || '' }}
         run: |
           . "$RUNNER_TEMP/lib.sh"
           cat "$RUNNER_TEMP"/dem/*.txt 2>/dev/null | sort > "$RUNNER_TEMP/dem.txt" || true
@@ -289,7 +296,7 @@ jobs:
                 # Không tin "success" khi thiếu dòng đếm của phần nào — thà báo đỏ còn hơn xanh giả.
                 set_desc "Thiếu kết quả phần ($XONG/$(( SO_PHAN + 1 )) phần báo về) — chạy lại"; state=failure
               else
-                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)${CHAP:+ — chập chờn: $CHAP}"; state=success
+                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)${GHEP:+ · đã ghép main}${CHAP:+ — chập chờn: $CHAP}"; state=success
               fi ;;
             failure)
               set_desc "Đỏ ở phần ${DO:-?}${QUA:+; quá giờ: $QUA} (pass $P · fail $F) — chi tiết ở status s7-builds/test-<phần>"; state=failure ;;

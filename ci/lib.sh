@@ -34,6 +34,25 @@ status() {
   gh api "repos/$1/statuses/$2" -f state="$4" -f context="$3" -f description="$desc" -f target_url="$6" >/dev/null
 }
 
+# merge_main — CI của PR kiểm bản ĐÃ GHÉP `origin/main` mới nhất, không phải đầu nhánh (YC-1303, 13/12/2026).
+# Vì sao: status xanh tính trên main LÚC PR chạy CI. s7-fe#2541 xanh trên main cũ, #2540 gộp trước nó; git ghép êm
+# (không xung đột chữ) mà main FE không build được — kẹt deploy 4 commit ~25 phút.
+# Tạo commit ghép THẬT (không `--no-commit`): cổng cóc cách đo cỡ PR + tệp đổi từ merge-base; ghép mà không commit
+# thì cả phần main mới đổi bị tính là của PR ⇒ đỏ oan "PR quá cỡ". Xung đột ⇒ `merge --abort`, trả 1.
+# Ghi sha7 main đã ghép vào $RUNNER_TEMP/merged-main để status kết quả nói rõ đã kiểm trên main nào.
+# Im lặng như `quiet`: output git (tên tệp xung đột) chỉ vào $LOGDIR — repo public.
+merge_main() {
+  local m; m=$(git rev-parse --short=7 origin/main) || { set_desc "Không thấy origin/main để ghép"; return 1; }
+  if ! git -c user.name=s7-builds -c user.email=ci@s7-builds.invalid merge --no-edit -q origin/main >>"$LOGDIR/merge-main.log" 2>&1; then
+    git merge --abort >>"$LOGDIR/merge-main.log" 2>&1 || true
+    set_desc "Xung đột với main ($m) — ghép origin/main vào nhánh, giải xung đột rồi đẩy lại"
+    echo "✖ ghép main $m: xung đột"
+    return 1
+  fi
+  printf '%s\n' "$m" >"$RUNNER_TEMP/merged-main"
+  echo "✔ đã ghép main $m"
+}
+
 # job_state <job.status> → in "state" cho status (success|failure|error|pending).
 #
 # ⭐ `cancelled` ⇒ `pending`, KHÔNG phải `error` (sửa 2026-11-11, s7-be YC-0265).

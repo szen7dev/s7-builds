@@ -47,16 +47,19 @@ export default {
     // thừa + rollout worker giết lượt chép lời đang chạy). Lỗi API ⇒ quay về danh sách theo commit như cũ.
     const files = event === 'push' ? await compareFiles(env, payload) : undefined;
     const jobs = plan(event, payload, files);
+    let rerun;
     const repoName = payload.repository?.name;
     if (event === 'push' && payload.ref === 'refs/heads/main' && !payload.deleted && RERUN_PATHS[repoName]) {
       const prs = await openPrs(env, payload.repository.full_name, repoName === 's7-be');
-      jobs.push(...rerunPlan(payload.repository, files === undefined ? changedFiles(payload) : files, prs, payload.after));
+      const reruns = rerunPlan(payload.repository, files === undefined ? changedFiles(payload) : files, prs, payload.after);
+      rerun = { open: prs.length, jobs: reruns.length, ...(prs.error ? { error: prs.error } : {}) };
+      jobs.push(...reruns);
     }
     const results = [];
     for (const job of jobs) results.push(await dispatch(env, job));
     // GitHub ghi lại thân trả lời ở mục "Recent Deliveries" của webhook — xem ở đó khi cần soi.
     const failed = results.some((r) => !r.ok);
-    return json({ event, jobs: results }, failed ? 502 : 200);
+    return json({ event, jobs: results, ...(rerun ? { rerun } : {}) }, failed ? 502 : 200);
   },
 };
 
@@ -138,7 +141,8 @@ export function rerunPlan(repository, mainFiles, prs, mainSha) {
 export async function openPrs(env, repo, withFiles, fetchImpl = fetch) {
   const get = (path) => fetchImpl(`https://api.github.com/${path}`, { headers: ghHeaders(env) });
   const res = await get(`repos/${repo}/pulls?state=open&base=main&sort=updated&direction=desc&per_page=${MAX_RERUN}`);
-  if (!res.ok) return [];
+  // Lỗi ⇒ mảng rỗng KÈM `.error` để fetch() ghi vào thân trả lời webhook (Recent Deliveries) — không im lặng.
+  if (!res.ok) return Object.assign([], { error: `HTTP ${res.status}` });
   const prs = await res.json();
   if (withFiles) {
     for (const pr of prs) {

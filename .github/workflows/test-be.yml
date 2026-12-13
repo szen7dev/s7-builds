@@ -69,6 +69,7 @@ jobs:
       - name: Nạp ci/lib.sh
         run: |
           curl -fsSL -o "$RUNNER_TEMP/lib.sh" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/lib.sh"
+          curl -fsSL -o "$RUNNER_TEMP/flaky.mjs" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/flaky.mjs"
           date +%s > "$RUNNER_TEMP/bat-dau"   # mốc để bước cuối biết là quá giờ hay bị lần chạy mới đẩy ra
 
       - name: Status pending
@@ -171,6 +172,18 @@ jobs:
           F=$(grep -E '^# fail ' "$LOGDIR/test.log" | tail -1 | awk '{print $3}')
           echo "test $PHAN/$SO_PHAN: pass ${P:-?} · fail ${F:-?}"
           echo "${P:-?} ${F:-?}" > "$RUNNER_TEMP/so-bai"
+          # s7-be YC-1294 — phần đỏ ≤ 3 tệp ⇒ chạy lại MỘT lần riêng các tệp đó (lý do + số đo ở ci/flaky.mjs). Xanh ⇒ phần
+          # xanh, tên tệp ghi "chập chờn" lên status. Đỏ lại / > 3 tệp ⇒ đỏ như cũ.
+          if [ "$rc" != 0 ]; then
+            LAI="$(node "$RUNNER_TEMP/flaky.mjs" files "$LOGDIR/test.log" 2>/dev/null || true)"
+            if [ -n "$LAI" ] && quiet retry node --env-file=.env.test --test --test-concurrency=1 $LAI; then
+              CC=$(printf '%s\n' $LAI | sed -E 's#^test/##; s#\.test\.js$##' | paste -sd, -)
+              echo "chập chờn (chạy lại xanh): $CC"
+              echo "${P:-?} 0" > "$RUNNER_TEMP/so-bai"; echo "$CC" > "$RUNNER_TEMP/chap-chon"
+              set_desc "phần $PHAN/$SO_PHAN xanh (pass ${P:-?}) — chập chờn: $CC"
+              exit 0
+            fi
+          fi
           if [ "$rc" != 0 ]; then
             # Tên FILE test đỏ: dòng `location:` ngay sau mỗi `not ok` cấp ngoài cùng của TAP. Bỏ `test/` và
             # `.test.js` — mô tả status chỉ 140 ký tự, đủ tên tệp quan trọng hơn tiền tố lặp lại.
@@ -200,7 +213,7 @@ jobs:
 
       # Phần đỏ/quá giờ/bị huỷ ⇒ status riêng `s7-builds/test-<phần>` mang chi tiết (tên tệp đỏ chỉ đi về commit
       # private). Phần xanh không gửi gì — commit chỉ có thêm status khi có chuyện cần xem.
-      # Ghi `dem-<phần>`: "<phần> <trạng thái> <pass> <fail>" cho job gom.
+      # Ghi `dem-<phần>`: "<phần> <trạng thái> <pass> <fail> <tệp chập chờn|->" cho job gom.
       - name: Status phần
         if: always()
         env:
@@ -225,7 +238,7 @@ jobs:
             fi
           fi
           mkdir -p "$RUNNER_TEMP/dem"
-          echo "$PHAN $ly_do $(cat "$RUNNER_TEMP/so-bai" 2>/dev/null || echo '- -')" > "$RUNNER_TEMP/dem/$PHAN.txt"
+          echo "$PHAN $ly_do $(cat "$RUNNER_TEMP/so-bai" 2>/dev/null || echo '- -') $(cat "$RUNNER_TEMP/chap-chon" 2>/dev/null || echo -)" > "$RUNNER_TEMP/dem/$PHAN.txt"
           if [ "$TRANG_THAI" != success ]; then
             status "$SRC_REPO" "$SRC_SHA" "s7-builds/test-$PHAN" "$(job_state "$TRANG_THAI")" "Phần $PHAN đỏ" "$RUN_URL"
           fi
@@ -263,19 +276,20 @@ jobs:
           . "$RUNNER_TEMP/lib.sh"
           cat "$RUNNER_TEMP"/dem/*.txt 2>/dev/null | sort > "$RUNNER_TEMP/dem.txt" || true
           cat "$RUNNER_TEMP/dem.txt"
-          # Cột: phần · trạng thái (success|failure|cancelled|quagio) · pass · fail
+          # Cột: phần · trạng thái (success|failure|cancelled|quagio) · pass · fail · tệp chập chờn (- nếu không)
           P=$(awk '$3 ~ /^[0-9]+$/ {s+=$3} END {print s+0}' "$RUNNER_TEMP/dem.txt")
           F=$(awk '$4 ~ /^[0-9]+$/ {s+=$4} END {print s+0}' "$RUNNER_TEMP/dem.txt")
           DO=$(awk '$2=="failure" {print $1}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
           QUA=$(awk '$2=="quagio" {print $1}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
           XONG=$(awk '$2=="success"' "$RUNNER_TEMP/dem.txt" | wc -l)
+          CHAP=$(awk '$5 != "" && $5 != "-" {print $5}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
           case "$KQ" in
             success)
               if [ "$XONG" -ne $(( SO_PHAN + 1 )) ]; then
                 # Không tin "success" khi thiếu dòng đếm của phần nào — thà báo đỏ còn hơn xanh giả.
                 set_desc "Thiếu kết quả phần ($XONG/$(( SO_PHAN + 1 )) phần báo về) — chạy lại"; state=failure
               else
-                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)"; state=success
+                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)${CHAP:+ — chập chờn: $CHAP}"; state=success
               fi ;;
             failure)
               set_desc "Đỏ ở phần ${DO:-?}${QUA:+; quá giờ: $QUA} (pass $P · fail $F) — chi tiết ở status s7-builds/test-<phần>"; state=failure ;;

@@ -67,3 +67,24 @@ test('log công khai không lộ tên tệp (repo public)', () => {
   const r = repo(); diverge(r, 'a.txt', 'a.txt');
   assert.doesNotMatch(run(r.dir).out, /a\.txt/);
 });
+
+// test-be chia 5 job: `merge_main` chạy ở từng job phần, status gom ở job `ket-qua` ⇒ sha main phải đi qua artifact
+// (13/12: status s7-be#2738 chỉ ghi "đã ghép main", không biết main nào — không đối chiếu được với `git rev-parse origin/main`).
+function mergedMains(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dem-'));
+  for (const [f, s] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), s);
+  const r = spawnSync('bash', ['-c', `. "${LIB}" && merged_mains "${dir}"`], { encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: os.tmpdir() } });
+  return { code: r.status, out: r.stdout.trim() };
+}
+
+test('merged_mains: các phần cùng ghép một main ⇒ in một sha7', () => {
+  assert.deepEqual(mergedMains({ 'ghep-0.sha': 'abc1234\n', 'ghep-1.sha': 'abc1234\n', 'gate.txt': 'gate success 0 0 -\n' }), { code: 0, out: 'abc1234' });
+});
+
+test('merged_mains: main đổi giữa các phần ⇒ in đủ các sha (không giấu), sắp xếp, ngăn bằng dấu phẩy', () => {
+  assert.deepEqual(mergedMains({ 'ghep-1.sha': 'bbb2222\n', 'ghep-0.sha': 'aaa1111\n', 'ghep-2.sha': 'bbb2222\n' }), { code: 0, out: 'aaa1111,bbb2222' });
+});
+
+test('merged_mains: không phần nào ghép (push main) ⇒ rỗng, mã 0', () => {
+  assert.deepEqual(mergedMains({ 'gate.txt': 'x\n' }), { code: 0, out: '' });
+});

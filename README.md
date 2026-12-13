@@ -22,6 +22,26 @@ worker-window (12:15 và 22:00 giờ VN, từ 05/12/2026): worker Chat (Zalo/Tel
            khởi động lại worker nữa (status ghi "worker đổi — chờ khung 12:15/22:00"). Lý do + luật: `ci/worker-window.mjs`.
 ```
 
+## CI của PR chặn "xanh trên main cũ" (YC-1303, 13/12/2026)
+
+Sự cố 13/12: s7-fe#2541 xanh trên main cũ, #2540 gộp trước nó; git ghép êm mà main FE không build ⇒ kẹt deploy ~25 phút.
+Hai lớp:
+
+- **Lớp 1 — CI PR kiểm bản ĐÃ GHÉP main mới nhất.** `ci-fe.yml` và `test-be.yml` (khi có `base`) gọi `merge_main`
+  (`ci/lib.sh`): tạo commit ghép THẬT `origin/main` vào đầu PR rồi mới gate/build/test. Xung đột ⇒ job thoát 1, status
+  đỏ "Xung đột với main (<sha7>) — ghép origin/main vào nhánh…". Xanh ⇒ mô tả status có `đã ghép main <sha7>` — đối chiếu
+  với `git rev-parse --short=7 origin/main` lúc CI chạy (test-be gom sha từ các phần bằng `merged_mains`; main đổi giữa
+  lúc các phần chạy ⇒ ghi đủ các sha).
+- **Lớp 2 — main đổi ⇒ relay chạy lại CI các PR đang mở** (`relay/src/index.js` `rerunPlan`): push main s7-fe đổi tệp
+  của ảnh ⇒ chạy lại MỌI PR mở nhắm main; s7-be ⇒ chỉ PR có tệp TRÙNG tệp vừa đổi trên main (không biết tệp ⇒ coi như
+  trùng). Bỏ PR nháp, PR từ fork, PR không nhắm main; s7-app không chạy lại; trần 10 PR/lần push. Kết quả ghi ở thân trả
+  lời webhook: `"rerun":{"open":<số PR mở>,"jobs":<số job>}` — lỗi lấy danh sách PR ⇒ `"error":"HTTP <mã>"` (xem ở
+  Settings › Webhooks › Recent Deliveries của repo nguồn, hoặc `gh api repos/szen7dev/<repo>/hooks/<id>/deliveries/<id>`).
+- **Quyền token:** Lớp 2 gọi `GET /repos/szen7dev/<repo>/pulls` (+ `/pulls/<n>/files` cho s7-be) bằng `GH_TOKEN` của Worker
+  ⇒ PAT phải có **Pull requests: Read** trên s7-be và s7-fe. Thiếu ⇒ `"rerun":{"error":"HTTP 403"}`, không PR nào được
+  chạy lại (đo thật 13/12 với token s7-ci-20261121). Lớp 1 không cần thêm quyền.
+- Không thay cho branch protection "require branch up to date" — chủ dự án quyết định riêng.
+
 ## Vá gấp worker Chat (không chờ khung giờ)
 
 ```bash
@@ -45,7 +65,7 @@ gh workflow run checklist-index.yml --repo szen7dev/s7-builds -f sha=<full sha m
 | s7-builds (Actions secret) | `SRC_TOKEN` | fine-grained PAT: Contents R + Commit statuses RW trên s7-be/s7-fe/s7-app/s7-storefront, Actions RW trên s7-builds |
 | s7-builds (Actions secret) | `CHECKLIST_TOKEN` | fine-grained PAT **riêng**: CHỈ Contents **RW** trên s7-be — `checklist-index.yml` đẩy commit bảng tổng lên main. Tách khỏi `SRC_TOKEN` để token dùng trong job chạy `npm ci` vẫn chỉ đọc |
 | s7-builds (Actions secret) | `LOG_KEY` | khoá mã hoá log đầy đủ của run đỏ (artifact `logs-encrypted`); bản sao ở máy dev `~/.s7-builds-logkey` |
-| Worker | `GH_TOKEN` | cùng PAT trên |
+| Worker | `GH_TOKEN` | cùng PAT trên (s7-ci-20261121) — **cần thêm Pull requests: Read** trên s7-be/s7-fe cho Lớp 2 (`rerunPlan`, YC-1303) |
 | Worker + webhook 3 repo nguồn | `WEBHOOK_SECRET` | chuỗi ký webhook |
 | ghcr package s7-be, s7-fe, s7-storefront | Manage Actions access | thêm `s7-builds` quyền **Write** (để `GITHUB_TOKEN` đẩy được ảnh) |
 

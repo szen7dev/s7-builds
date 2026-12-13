@@ -70,5 +70,8 @@ test('openPrs: BE lấy tệp từng PR; ≥ 100 tệp hoặc lỗi ⇒ files nu
   assert.match(urls[0], /state=open&base=main/);
   const fe = await openPrs({ GH_TOKEN: 't' }, 'szen7dev/s7-fe', false, fake);
   assert.equal(fe[0].files, undefined, 'FE không cần tệp — đỡ lời gọi con');
-  assert.deepEqual(await openPrs({}, 'x/y', false, async () => ({ ok: false })), []);
+  // Lỗi KHÔNG được im lặng (13/12: token thiếu quyền Pull requests ⇒ trả [] ⇒ không PR nào được chạy lại, không ai biết).
+  const bad = await openPrs({}, 'x/y', false, async () => ({ ok: false, status: 403 }));
+  assert.deepEqual([...bad], []);
+  assert.equal(bad.error, 'HTTP 403');
 });

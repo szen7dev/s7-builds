@@ -245,6 +245,8 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/dem"
           echo "$PHAN $ly_do $(cat "$RUNNER_TEMP/so-bai" 2>/dev/null || echo '- -') $(cat "$RUNNER_TEMP/chap-chon" 2>/dev/null || echo -)" > "$RUNNER_TEMP/dem/$PHAN.txt"
+          # sha7 main đã ghép (merge_main, YC-1303) đi kèm để job gom ghi vào status — đuôi .sha, KHÔNG .txt (dem.txt chỉ gom *.txt).
+          if [ -s "$RUNNER_TEMP/merged-main" ]; then cp "$RUNNER_TEMP/merged-main" "$RUNNER_TEMP/dem/ghep-$PHAN.sha"; fi
           if [ "$TRANG_THAI" != success ]; then
             status "$SRC_REPO" "$SRC_SHA" "s7-builds/test-$PHAN" "$(job_state "$TRANG_THAI")" "Phần $PHAN đỏ" "$RUN_URL"
           fi
@@ -290,13 +292,14 @@ jobs:
           QUA=$(awk '$2=="quagio" {print $1}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
           XONG=$(awk '$2=="success"' "$RUNNER_TEMP/dem.txt" | wc -l)
           CHAP=$(awk '$5 != "" && $5 != "-" {print $5}' "$RUNNER_TEMP/dem.txt" | paste -sd, -)
+          MM=$(merged_mains "$RUNNER_TEMP/dem")   # sha7 main đã ghép (YC-1303); rỗng mà GHEP=1 ⇒ vẫn ghi "đã ghép main"
           case "$KQ" in
             success)
               if [ "$XONG" -ne $(( SO_PHAN + 1 )) ]; then
                 # Không tin "success" khi thiếu dòng đếm của phần nào — thà báo đỏ còn hơn xanh giả.
                 set_desc "Thiếu kết quả phần ($XONG/$(( SO_PHAN + 1 )) phần báo về) — chạy lại"; state=failure
               else
-                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)${GHEP:+ · đã ghép main}${CHAP:+ — chập chờn: $CHAP}"; state=success
+                set_desc "Gate + test xanh (pass $P, $SO_PHAN phần song song)${GHEP:+ · đã ghép main}${MM:+ $MM}${CHAP:+ — chập chờn: $CHAP}"; state=success
               fi ;;
             failure)
               set_desc "Đỏ ở phần ${DO:-?}${QUA:+; quá giờ: $QUA} (pass $P · fail $F) — chi tiết ở status s7-builds/test-<phần>"; state=failure ;;

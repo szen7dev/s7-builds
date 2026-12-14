@@ -53,6 +53,12 @@ merge_main() {
   echo "✔ đã ghép main $m"
 }
 
+# merged_mains <thư mục> — test-be: mỗi job phần ghi sha7 main đã ghép vào `ghep-<phần>.sha` (artifact dem-*), job
+# `ket-qua` gom lại để status ghi "đã ghép main <sha7>" khớp `git rev-parse origin/main` (13/12: status chỉ ghi
+# "đã ghép main", không biết main nào). Main đổi giữa lúc các phần checkout ⇒ in ĐỦ các sha, ngăn bằng dấu phẩy —
+# không giấu ca lệch. Không có tệp nào (push main) ⇒ in rỗng.
+merged_mains() { cat "$1"/ghep-*.sha 2>/dev/null | sed '/^$/d' | sort -u | paste -sd, -; }
+
 # job_state <job.status> → in "state" cho status (success|failure|error|pending).
 #
 # ⭐ `cancelled` ⇒ `pending`, KHÔNG phải `error` (sửa 2026-11-11, s7-be YC-0265).

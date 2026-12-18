@@ -43,7 +43,9 @@ permissions:
 
 concurrency:
   group: test-be-${{ inputs.key }}
-  cancel-in-progress: true
+  # YC-1374 — key `main` KHÔNG huỷ lượt đang chạy (lượt chờ mới nhất vẫn thay lượt chờ cũ): main gộp dồn mà cứ huỷ thì không lượt test
+  # main nào chạy xong ⇒ không commit nào được gắn main- ⇒ prod đứng yên. PR vẫn huỷ lượt cũ như trước.
+  cancel-in-progress: ${{ inputs.key != 'main' }}
 
 env:
   SRC_REPO: szen7dev/s7-be
@@ -264,6 +266,9 @@ jobs:
     if: always() && github.repository == 'szen7dev/s7-builds'
     needs: backend
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write   # YC-1374 — main xanh ⇒ kích build-image promote=true
     timeout-minutes: 5
     steps:
       - name: Nạp ci/lib.sh
@@ -277,6 +282,7 @@ jobs:
           merge-multiple: true
 
       - name: Status kết quả
+        id: outcome
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
           KQ: ${{ needs.backend.result }}
@@ -313,3 +319,11 @@ jobs:
               state=pending ;;
           esac
           status "$SRC_REPO" "$SRC_SHA" s7-builds/test "$state" "Gate/test đỏ" "$RUN_URL"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      # YC-1374 — commit main xanh ⇒ gắn main- cho ảnh đã dựng của CHÍNH commit này (không dựng lại; luật ở ci/promote.mjs).
+      - name: Main xanh ⇒ gắn main-
+        if: inputs.key == 'main' && steps.outcome.outputs.state == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-image.yml -R "${{ github.repository }}" -f app=be -f sha="$SRC_SHA" -f promote=true

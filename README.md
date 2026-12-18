@@ -14,8 +14,14 @@ s7-builds: build-image (be|fe|storefront) → ghcr.io/szen7dev/s7-<app>:main-<ru
 ImageUpdater (s7-kubernetes-prod) nhận tag mới → ArgoCD rollout — phía GitOps không đổi gì.
 build-image (main) đẩy `sha-<run>-<sha7>` trước, `ci/freshness.mjs` so với main: chỉ khi sau commit không còn commit nào
            đổi tệp của ảnh mới gắn `main-<run>-<sha7>` + `latest` (LOI-0018: webhook trễ từng làm prod LÙI bản)
+           ⭐ YC-1374 (18/12/2026) — ảnh be/fe: `main-` CHỈ gắn khi status test (`s7-builds/test` / `s7-builds/ci`) XANH trên đúng
+           sha. Chưa xanh ⇒ status ảnh "chờ … xanh mới gắn main-"; test-be/ci-fe (key `main`) xanh ⇒ kích build-image
+           `promote=true` (không dựng lại) ⇒ gắn nếu commit MỚI HƠN bản đang chạy (chỉ tiến, không lùi). Commit main chưa có test
+           ⇒ build-image tự kích (ci-fe trên main chỉ chạy theo đường này). Vá gấp: `-f force=true` ⇒ luật cũ, bỏ qua chờ test.
+           Luật + lý do: `ci/promote.mjs`.
 reconcile (10 phút/lần): đỉnh main quá 10 phút chưa có status dựng ảnh mà có tệp ảnh đổi ⇒ tự kích build-image
            (webhook trễ/mất). Lượt trùng sau đó bị job `check` của build-image bỏ qua (`-f force=true` để ép dựng lại).
+           Đỉnh đang chờ test: test xanh mà chưa gắn ⇒ kích promote; chưa có test / test treo pending quá 60 phút ⇒ kích lại test.
 cleanup: xoá run xanh ngay, run đỏ/huỷ xoá lúc 00:00 (lớp phụ — log đã không chứa mã private).
 worker-window (12:15 và 22:00 giờ VN, từ 05/12/2026): worker Chat (Zalo/Telegram/WhatsApp/Email) CHỈ được cập nhật ở hai khung này —
            ảnh `main-*` mới nhất khác bản worker đang chạy và mã worker có đổi ⇒ gắn `worker-<run>-<sha7>`. Lượt gộp thường không

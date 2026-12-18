@@ -3,7 +3,7 @@
 // so hai bên và đỏ khi lệch — không import thẳng từ relay để đổi workflow không bắt phải deploy lại Worker.
 export const IMAGE_PATHS = {
   be: ['src/', 'scripts/', 'public/', 'templates/', 'integrations/', 'package.json', 'package-lock.json', 'Dockerfile'],
-  fe: ['src/', 'public/', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'nginx.conf', 'Dockerfile'],
+  fe: ['src/', 'public/', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'nginx.conf', 'nginx-security-headers.conf', 'nginx-csp-report-only.conf', 'Dockerfile'],
   stt: ['workers/stt/'],
   storefront: ['src/', 'themes/', 'package.json', 'package-lock.json', '.npmrc', 'Dockerfile'],
 };

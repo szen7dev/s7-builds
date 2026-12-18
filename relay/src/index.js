@@ -21,7 +21,8 @@ const STT_IMAGE_PATHS = ['workers/stt/'];
 const BE_CHECKLIST_PATHS = ['docs/checklist/', 'docs/CHECKLIST-TONG-QUAN.md'];
 // Commit do chính bot sinh bảng tạo — bỏ qua để không tự kích lại mình (nó đổi đúng tệp nằm trong bộ lọc trên).
 const CHECKLIST_BOT_MARK = '[checklist-bot]';
-const FE_IMAGE_PATHS = ['src/', 'public/', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'nginx.conf', 'Dockerfile'];
+// YC-1377 (s7-fe) — header bảo mật tách ra hai tệp nginx riêng, Dockerfile COPY ⇒ thuộc ảnh.
+const FE_IMAGE_PATHS = ['src/', 'public/', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'nginx.conf', 'nginx-security-headers.conf', 'nginx-csp-report-only.conf', 'Dockerfile'];
 // LOI-0018 — `ci/image-paths.mjs` (kiểm độ mới trước khi gắn tag `main-`, reconcile) giữ bản sao; `ci/test/freshness.test.mjs` so khớp.
 // s7-storefront (YC-1202): Dockerfile COPY `src/` + `themes/` + package*.json + .npmrc.
 const SF_IMAGE_PATHS = ['src/', 'themes/', 'package.json', 'package-lock.json', '.npmrc', 'Dockerfile'];

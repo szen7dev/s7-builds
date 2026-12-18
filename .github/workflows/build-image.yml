@@ -16,6 +16,10 @@
 # ảnh mới gắn `main-…` + `latest` (và tag worker). Commit đã gắn `main-` rồi ⇒ job `check` bỏ qua lượt dựng trùng
 # (webhook trễ tới sau khi `reconcile.yml` đã dựng) — trừ khi chạy tay với `force=true`.
 #
+# ⭐ YC-1374 (2026-12-18, chủ dự án chốt "Chờ test xanh") — ảnh `be`/`fe`: `main-` CHỈ gắn khi status test (`s7-builds/test` /
+# `s7-builds/ci`) XANH trên đúng sha; chưa xanh ⇒ status ghi "chờ test", workflow test xanh sẽ kích lại file này với `promote=true`
+# (không dựng lại, chỉ gắn tag). Luật "chỉ tiến, không lùi" + lý do ở `ci/promote.mjs`. Vá gấp: `force=true` ⇒ luật cũ, KHÔNG chờ test.
+#
 # Kết quả gửi ngược về commit nguồn thành status `s7-builds/image` — push main mà ảnh không ra
 # thì commit hiện ❌ chứ không im lặng như dispatch kiểu cũ. Kèm status `s7-builds/secrets` (gitleaks
 # quét cây mã, KHÔNG chặn deploy).
@@ -52,10 +56,16 @@ on:
         required: false
         default: false
         type: boolean
+      promote:
+        description: "YC-1374: KHÔNG dựng — chỉ gắn main- cho ảnh sha- đã có của commit này (test-be/ci-fe xanh kích)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
   packages: write
+  actions: write   # YC-1374 — tự kích test-be/ci-fe cho commit main chưa có status test
 
 concurrency:
   group: build-image-${{ inputs.app }}-${{ inputs.sha }}
@@ -96,6 +106,8 @@ jobs:
       IMAGE: ghcr.io/szen7dev/s7-${{ inputs.app }}
       BUILD_CTX: ${{ inputs.app == 'stt' && 'workers/stt' || '.' }}
       STATUS_CTX: ${{ inputs.app == 'stt' && 's7-builds/image-stt' || 's7-builds/image' }}
+      # YC-1374 — ảnh chờ test xanh mới gắn main- (be, fe); force=true (vá gấp) ⇒ luật cũ.
+      GATED: ${{ inputs.ref_name == 'main' && !inputs.force && (inputs.app == 'be' || inputs.app == 'fe') }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Nạp ci/lib.sh
@@ -106,13 +118,19 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
           curl -fsSL -o "$RUNNER_TEMP/ci/freshness.mjs" "$B/freshness.mjs"
           curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
+          curl -fsSL -o "$RUNNER_TEMP/ci/promote.mjs" "$B/promote.mjs"
+
+      - name: promote chỉ cho be/fe, không kèm force
+        if: inputs.promote && env.GATED != 'true'
+        run: echo "✖ promote=true chỉ dùng cho ảnh be/fe trên main, không kèm force (lượt này không dựng nên không có ảnh để gắn)"; exit 1
 
       - name: Status pending
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
-        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" "$STATUS_CTX" pending "Đang dựng ảnh" "$RUN_URL"
+        run: . "$RUNNER_TEMP/lib.sh" && status "$SRC_REPO" "$SRC_SHA" "$STATUS_CTX" pending "${{ inputs.promote && 'Test đã xanh — đang gắn main-' || 'Đang dựng ảnh' }}" "$RUN_URL"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ !inputs.promote }}
         with:
           repository: ${{ env.SRC_REPO }}
           ref: ${{ inputs.sha }}
@@ -124,6 +142,7 @@ jobs:
           fetch-depth: ${{ inputs.app == 'be' && 300 || 1 }}
 
       - name: Quét bí mật (gitleaks)
+        if: ${{ !inputs.promote }}
         run: . "$RUNNER_TEMP/lib.sh" && gitleaks_scan .
 
       - id: meta
@@ -146,6 +165,7 @@ jobs:
       # Cache để ở ghcr (package PRIVATE), KHÔNG dùng `type=gha`: cache Actions của repo public có thể bị
       # workflow từ PR fork đọc lại — mà lớp cache chứa mã nguồn private.
       - name: Dựng + đẩy ảnh
+        if: ${{ !inputs.promote }}
         run: |
           . "$RUNNER_TEMP/lib.sh"
           # main: chỉ đẩy tag `sha-…` — `main-…`/`latest` gắn ở bước "Gắn tag main-" SAU khi kiểm độ mới (LOI-0018).
@@ -158,7 +178,7 @@ jobs:
 
       - name: Kiểm độ mới so với main
         id: fresh
-        if: inputs.ref_name == 'main'
+        if: inputs.ref_name == 'main' && env.GATED != 'true'
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
           APP: ${{ inputs.app }}
@@ -168,16 +188,63 @@ jobs:
             || { set_desc "Không kiểm được độ mới — đã đẩy ${{ steps.meta.outputs.shatag }}, CHƯA gắn main-; chạy lại tay"; exit 1; }
 
       - name: Gắn tag main- (chỉ khi là bản mới nhất)
-        if: inputs.ref_name == 'main'
+        if: inputs.ref_name == 'main' && env.GATED != 'true'
         run: |
           . "$RUNNER_TEMP/lib.sh"
           if [ "${{ steps.fresh.outputs.latest }}" = true ]; then
             quiet main-tag docker buildx imagetools create -t "$IMAGE:${{ steps.meta.outputs.tag }}" -t "$IMAGE:latest" "$IMAGE:${{ steps.meta.outputs.shatag }}" \
               || { set_desc "Gắn tag main- lỗi (ảnh ở ${{ steps.meta.outputs.shatag }})"; exit 1; }
-            set_desc "Đã đẩy ${{ steps.meta.outputs.tag }}"
+            set_desc "Đã đẩy ${{ steps.meta.outputs.tag }}${{ inputs.force && (inputs.app == 'be' || inputs.app == 'fe') && ' — force: BỎ QUA chờ test' || '' }}"
           else
             set_desc "Không gắn main- (${{ steps.fresh.outputs.reason }}) — main có bản mới hơn; ảnh lưu ${{ steps.meta.outputs.shatag }}"
           fi
+
+      # YC-1374 — chờ test xanh trên đúng sha (xem `ci/promote.mjs`). Lỗi tra cứu ⇒ ❌, KHÔNG đoán (gắn bừa có thể lùi prod / lên bản đỏ).
+      - name: Quyết định gắn main- (chờ test xanh)
+        id: gate
+        if: env.GATED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+          REG_PAT: ${{ secrets.GITHUB_TOKEN }}
+          APP: ${{ inputs.app }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          node "$RUNNER_TEMP/ci/promote.mjs" decide \
+            || { set_desc "Không quyết được việc gắn main- — ảnh ${{ inputs.promote && 'sha- cũ' || steps.meta.outputs.shatag }}, CHƯA gắn; chạy lại tay"; exit 1; }
+
+      - name: Gắn main- / chờ test / tự kích test
+        id: gated
+        if: env.GATED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC_GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+          ACTION: ${{ steps.gate.outputs.action }}
+          REASON: ${{ steps.gate.outputs.reason }}
+          TEST_CTX: ${{ inputs.app == 'be' && 's7-builds/test' || 's7-builds/ci' }}
+          TEST_WF: ${{ inputs.app == 'be' && 'test-be.yml' || 'ci-fe.yml' }}
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          # Ảnh nguồn: lượt dựng này vừa đẩy `sha-…`; lượt promote lấy `sha-…` mới nhất của đúng commit trong kho.
+          SRC_TAG="${{ inputs.promote && steps.gate.outputs.sha_tag || steps.meta.outputs.shatag }}"
+          case "$ACTION" in
+            tag)
+              [ -n "$SRC_TAG" ] || { set_desc "Test xanh nhưng chưa có ảnh sha- của commit này — chạy build-image (không promote)"; exit 1; }
+              quiet main-tag docker buildx imagetools create -t "$IMAGE:${{ steps.meta.outputs.tag }}" -t "$IMAGE:latest" "$IMAGE:$SRC_TAG" \
+                || { set_desc "Gắn tag main- lỗi (ảnh ở $SRC_TAG)"; exit 1; }
+              set_desc "Đã đẩy ${{ steps.meta.outputs.tag }} (test xanh, $REASON)"
+              echo "tagged=true" >> "$GITHUB_OUTPUT" ;;
+            wait)
+              set_desc "Đã đẩy $SRC_TAG — chờ $TEST_CTX xanh mới gắn main-" ;;
+            dispatch_test)
+              # Commit main chưa ai kích test (relay chỉ kích test-be theo đường dẫn; ci-fe vốn chỉ chạy PR) ⇒ tự kích, rồi chờ.
+              gh workflow run "$TEST_WF" -R "${{ github.repository }}" -f sha="$SRC_SHA" -f key=main \
+                || { set_desc "Đã đẩy $SRC_TAG — tự kích $TEST_WF lỗi, CHƯA gắn main-"; exit 1; }
+              GH_TOKEN="$SRC_GH_TOKEN" gh api "repos/$SRC_REPO/statuses/$SRC_SHA" -f state=pending -f context="$TEST_CTX" \
+                -f description="Đã xếp hàng — build-image tự kích (commit main chưa có test)" -f target_url="$RUN_URL" >/dev/null || true
+              set_desc "Đã đẩy $SRC_TAG — đã tự kích $TEST_WF, chờ xanh mới gắn main-" ;;
+            *)
+              set_desc "Không gắn main- ($REASON) — ảnh lưu ${SRC_TAG:-?}" ;;
+          esac
 
       # ⭐ 2026-11-08 (chủ dự án: "chỉ khởi động lại worker khi code worker đổi") — ảnh s7-be dùng chung cho API + worker Chat. Trước: mỗi lần
       # gộp đều nâng tag cho cả `s7-be-zalo-worker` ⇒ worker Zalo/Telegram/Email khởi động lại, kết nối lại 1–2 phút, tin gửi lúc đó nằm chờ.
@@ -193,7 +260,7 @@ jobs:
       # "đổi worker" ⇒ sáng 05/12 worker khởi động lại 5 lần, mỗi lần dồn tải lên CSDL. Nay lượt gộp thường CHỈ ghi "worker đổi — chờ khung
       # giờ"; `worker-window.yml` gắn tag lúc 12:15 và 22:00 giờ VN. Vá gấp: chạy tay với `worker_now=true`. Luật ở `ci/worker-window.mjs`.
       - name: Gắn tag worker khi code worker đổi (chỉ khi vá gấp)
-        if: inputs.app == 'be' && inputs.ref_name == 'main' && steps.fresh.outputs.latest == 'true'
+        if: inputs.app == 'be' && inputs.ref_name == 'main' && !inputs.promote && (steps.fresh.outputs.latest == 'true' || steps.gated.outputs.tagged == 'true')
         env:
           REG_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |

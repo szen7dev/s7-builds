@@ -7,8 +7,19 @@
 // commit này rồi) nên không khởi động lại pod lần hai.
 //
 // Không tự dựng lại khi status là failure/error — dựng hỏng thì sửa mã, kích lại vòng vòng chỉ tốn phút.
+//
+// ⭐ YC-1374 (2026-12-18) — ảnh be/fe chờ test xanh mới gắn `main-` (`ci/promote.mjs`). Lưới thêm cho đỉnh main ĐANG CHỜ TEST (status ảnh
+// ghi "chờ … xanh"): test đã xanh mà lượt kích promote bị mất ⇒ kích `build-image` `promote=true`; quá `MIN_AGE_MIN` mà vẫn chưa có
+// status test nào ⇒ kích lại workflow test; status test `pending` mà `STALE_TEST_MIN` phút không đổi (lượt xếp hàng bị lượt sau thay,
+// bị huỷ giữa chừng) ⇒ kích lại test. Test đỏ ⇒ để yên (sửa mã, không kích vòng vòng).
 // ⚠️ Repo PUBLIC: log chỉ in tên ảnh, sha 7 ký tự, kết luận — không in tên tệp.
 import { SOURCE_REPO, STATUS_CONTEXT, touchesImage } from './image-paths.mjs';
+import { TEST_CONTEXT, TEST_WORKFLOW } from './promote.mjs';
+
+/** Dấu trong mô tả status ảnh khi đang chờ test (build-image.yml, bước "Gắn main- / chờ test / tự kích test"). */
+export const WAITING_MARK = 'xanh mới gắn main-';
+/** Status test `pending` không đổi quá chừng này phút ⇒ coi như treo. Lượt test main ~25 phút + chờ lượt trước ≤ 35 phút. */
+export const STALE_TEST_MIN = 60;
 
 /** Chờ webhook đường chính bấy nhiêu phút trước khi tự kích — webhook bình thường tới trong vài giây, dựng ảnh ~5–8 phút. */
 export const MIN_AGE_MIN = 10;
@@ -21,6 +32,12 @@ export const LOOKBACK = 30;
  * @returns {{ action: 'dispatch'|'skip', reason: string }}
  */
 export function reconcileDecision(app, s) {
+  if (s.tipHasStatus && s.tipWaitingTest) {
+    if (s.tipTestState === 'success') return { action: 'promote', reason: 'test_xanh_chua_gan' };
+    if (!s.tipTestState && s.tipAgeMin >= MIN_AGE_MIN) return { action: 'dispatch_test', reason: 'cho_test_ma_chua_co_test' };
+    if (s.tipTestState === 'pending' && s.tipTestAgeMin >= STALE_TEST_MIN) return { action: 'dispatch_test', reason: 'test_treo' };
+    return { action: 'skip', reason: s.tipTestState === 'pending' || !s.tipTestState ? 'dang_cho_test' : 'test_do' };
+  }
   if (s.tipHasStatus) return { action: 'skip', reason: 'dinh_da_co_status' };
   if (s.tipAgeMin < MIN_AGE_MIN) return { action: 'skip', reason: 'cho_webhook' };
   if (!s.baseFound) return { action: 'skip', reason: `khong_thay_commit_co_status_trong_${LOOKBACK}` };
@@ -38,8 +55,8 @@ async function gh(token, path, init = {}) {
   return res.status === 204 ? null : res.json();
 }
 
-const hasContext = async (token, repo, sha, ctx) =>
-  ((await gh(token, `repos/${repo}/commits/${sha}/status?per_page=100`)).statuses ?? []).some((x) => x.context === ctx);
+const statusesOf = async (token, repo, sha) => (await gh(token, `repos/${repo}/commits/${sha}/status?per_page=100`)).statuses ?? [];
+const hasContext = async (token, repo, sha, ctx) => (await statusesOf(token, repo, sha)).some((x) => x.context === ctx);
 
 async function reconcileApp(token, app, now = Date.now()) {
   const repo = SOURCE_REPO[app];
@@ -47,7 +64,13 @@ async function reconcileApp(token, app, now = Date.now()) {
   const commits = await gh(token, `repos/${repo}/commits?sha=main&per_page=${LOOKBACK}`);
   const tip = commits[0];
   const tipAgeMin = (now - new Date(tip.commit.committer.date).getTime()) / 60000;
-  const tipHasStatus = await hasContext(token, repo, tip.sha, ctx);
+  const tipStatuses = await statusesOf(token, repo, tip.sha);
+  const tipImage = tipStatuses.find((x) => x.context === ctx);
+  const tipHasStatus = !!tipImage;
+  const tipWaitingTest = !!TEST_CONTEXT[app] && tipImage?.state === 'success' && (tipImage.description ?? '').includes(WAITING_MARK);
+  const tipTest = TEST_CONTEXT[app] ? tipStatuses.find((x) => x.context === TEST_CONTEXT[app]) : null;
+  const tipTestState = tipTest?.state ?? null;
+  const tipTestAgeMin = tipTest ? (now - new Date(tipTest.updated_at).getTime()) / 60000 : 0;
   let base = null;
   let filesSinceBase = [];
   if (!tipHasStatus && tipAgeMin >= MIN_AGE_MIN) {
@@ -58,7 +81,7 @@ async function reconcileApp(token, app, now = Date.now()) {
       filesSinceBase = files.length >= 300 ? null : files;
     }
   }
-  const d = reconcileDecision(app, { tipAgeMin, tipHasStatus, baseFound: !!base, filesSinceBase });
+  const d = reconcileDecision(app, { tipAgeMin, tipHasStatus, tipWaitingTest, tipTestState, tipTestAgeMin, baseFound: !!base, filesSinceBase });
   console.log(`${app}: đỉnh ${tip.sha.slice(0, 7)} (${Math.round(tipAgeMin)} phút) ⇒ ${d.action} (${d.reason})`);
   // DRY_RUN=1: chỉ in kết luận, không kích dựng / không đặt status — để chạy thử trên máy dev với token thật.
   if (d.action === 'dispatch' && process.env.DRY_RUN !== '1') {
@@ -67,6 +90,14 @@ async function reconcileApp(token, app, now = Date.now()) {
     await gh(token, `repos/${repo}/statuses/${tip.sha}`, { method: 'POST', body: JSON.stringify({
       state: 'pending', context: ctx, description: 'Webhook trễ/mất — reconcile tự xếp hàng dựng ảnh',
       target_url: 'https://github.com/szen7dev/s7-builds/actions/workflows/build-image.yml' }) });
+  }
+  if (d.action === 'promote' && process.env.DRY_RUN !== '1') {
+    await gh(token, 'repos/szen7dev/s7-builds/actions/workflows/build-image.yml/dispatches',
+      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { app, sha: tip.sha, ref_name: 'main', promote: 'true' } }) });
+  }
+  if (d.action === 'dispatch_test' && process.env.DRY_RUN !== '1') {
+    await gh(token, `repos/szen7dev/s7-builds/actions/workflows/${TEST_WORKFLOW[app]}/dispatches`,
+      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { sha: tip.sha, key: 'main' } }) });
   }
   return d;
 }

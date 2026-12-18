@@ -31,13 +31,17 @@ permissions:
 
 concurrency:
   group: ci-fe-${{ inputs.key }}
-  cancel-in-progress: true
+  # YC-1374 — key `main` không huỷ lượt đang chạy (lý do ở test-be.yml).
+  cancel-in-progress: ${{ inputs.key != 'main' }}
 
 jobs:
   check:
     if: github.repository == 'szen7dev/s7-builds'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: write   # YC-1374 — main xanh ⇒ kích build-image promote=true
     env:
       SRC_REPO: szen7dev/s7-fe
       SRC_SHA: ${{ inputs.sha }}
@@ -129,3 +133,10 @@ jobs:
           # Huỷ ⇒ `pending`, và KHÔNG đoán lý do (xem `job_state` ở ci/lib.sh).
           [ "${{ job.status }}" = cancelled ] && set_desc "Bị huỷ giữa chừng, chưa biết CI ra sao. Chạy lại để biết."
           status "$SRC_REPO" "$SRC_SHA" s7-builds/ci "$(job_state "${{ job.status }}")" "CI đỏ" "$RUN_URL"
+
+      # YC-1374 — commit main (build-image tự kích với key `main`) xanh ⇒ gắn main- cho ảnh đã dựng của CHÍNH commit này.
+      - name: Main xanh ⇒ gắn main-
+        if: success() && inputs.key == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-image.yml -R "${{ github.repository }}" -f app=fe -f sha="$SRC_SHA" -f promote=true

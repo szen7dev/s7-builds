@@ -33,16 +33,16 @@ export const LOOKBACK = 30;
  */
 export function reconcileDecision(app, s) {
   if (s.tipHasStatus && s.tipWaitingTest) {
-    if (s.tipTestState === 'success') return { action: 'promote', reason: 'test_xanh_chua_gan' };
-    if (!s.tipTestState && s.tipAgeMin >= MIN_AGE_MIN) return { action: 'dispatch_test', reason: 'cho_test_ma_chua_co_test' };
-    if (s.tipTestState === 'pending' && s.tipTestAgeMin >= STALE_TEST_MIN) return { action: 'dispatch_test', reason: 'test_treo' };
-    return { action: 'skip', reason: s.tipTestState === 'pending' || !s.tipTestState ? 'dang_cho_test' : 'test_do' };
+    if (s.tipTestState === 'success') return { action: 'promote', reason: 'test_green_untagged' };
+    if (!s.tipTestState && s.tipAgeMin >= MIN_AGE_MIN) return { action: 'dispatch_test', reason: 'waiting_without_test' };
+    if (s.tipTestState === 'pending' && s.tipTestAgeMin >= STALE_TEST_MIN) return { action: 'dispatch_test', reason: 'test_stuck' };
+    return { action: 'skip', reason: s.tipTestState === 'pending' || !s.tipTestState ? 'test_running' : 'test_failed' };
   }
-  if (s.tipHasStatus) return { action: 'skip', reason: 'dinh_da_co_status' };
-  if (s.tipAgeMin < MIN_AGE_MIN) return { action: 'skip', reason: 'cho_webhook' };
+  if (s.tipHasStatus) return { action: 'skip', reason: 'tip_has_status' };
+  if (s.tipAgeMin < MIN_AGE_MIN) return { action: 'skip', reason: 'awaiting_webhook' };
   if (!s.baseFound) return { action: 'skip', reason: `khong_thay_commit_co_status_trong_${LOOKBACK}` };
-  if (!touchesImage(app, s.filesSinceBase)) return { action: 'skip', reason: 'khong_doi_anh_tu_lan_dung_truoc' };
-  return { action: 'dispatch', reason: 'webhook_tre_hoac_mat' };
+  if (!touchesImage(app, s.filesSinceBase)) return { action: 'skip', reason: 'image_unchanged_since_last_build' };
+  return { action: 'dispatch', reason: 'webhook_late_or_lost' };
 }
 
 async function gh(token, path, init = {}) {

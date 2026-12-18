@@ -37,14 +37,14 @@ export const TEST_WORKFLOW = { be: 'test-be.yml', fe: 'ci-fe.yml' };
  * @returns {{ action: 'tag'|'wait'|'dispatch_test'|'skip', reason: string }}
  */
 export function promoteDecision({ onMain, testState, deployed }) {
-  if (!onMain) return { action: 'skip', reason: 'khong_tren_main' };
-  if (testState === null || testState === undefined) return { action: 'dispatch_test', reason: 'chua_co_test' };
-  if (testState === 'pending') return { action: 'wait', reason: 'cho_test' };
-  if (testState !== 'success') return { action: 'skip', reason: 'test_do' };
-  if (deployed === 'identical') return { action: 'skip', reason: 'da_la_ban_dang_chay' };
-  if (deployed === 'behind' || deployed === 'diverged') return { action: 'skip', reason: 'cu_hon_ban_dang_chay' };
-  if (deployed === 'ahead' || deployed === null) return { action: 'tag', reason: deployed ? 'moi_hon_ban_dang_chay' : 'kho_chua_co_main' };
-  return { action: 'skip', reason: 'khong_ro_quan_he' };
+  if (!onMain) return { action: 'skip', reason: 'not_on_main' };
+  if (testState === null || testState === undefined) return { action: 'dispatch_test', reason: 'no_test_yet' };
+  if (testState === 'pending') return { action: 'wait', reason: 'test_pending' };
+  if (testState !== 'success') return { action: 'skip', reason: 'test_failed' };
+  if (deployed === 'identical') return { action: 'skip', reason: 'already_deployed' };
+  if (deployed === 'behind' || deployed === 'diverged') return { action: 'skip', reason: 'older_than_deployed' };
+  if (deployed === 'ahead' || deployed === null) return { action: 'tag', reason: deployed ? 'newer_than_deployed' : 'no_main_tag_yet' };
+  return { action: 'skip', reason: 'unknown_relation' };
 }
 
 /** Tag `sha-<run>-<sha7>` mới nhất của đúng commit (lượt dựng gần nhất) — null nếu chưa dựng. */

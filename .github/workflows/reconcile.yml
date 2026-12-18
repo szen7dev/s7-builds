@@ -39,3 +39,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
         run: node "$RUNNER_TEMP/ci/reconcile.mjs"
+
+      # YC-1373 — cổng mềm lõi tiền: status `s7-builds/core-review` trên mọi PR mở của s7-be (luật + lý do ở ci/core-review.mjs).
+      # Bước riêng, `always()`: đối soát ảnh lỗi không kéo cổng này theo. Cần SRC_TOKEN có thêm Pull requests: Read trên s7-be.
+      - name: Cổng mềm lõi tiền (PR s7-be)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ci/core-review.mjs" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/core-review.mjs"
+          node "$RUNNER_TEMP/ci/core-review.mjs"

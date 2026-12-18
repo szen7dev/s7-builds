@@ -6,17 +6,17 @@ import { promoteDecision, shaTagOf, TEST_CONTEXT } from '../promote.mjs';
 const d = (s) => promoteDecision({ onMain: true, testState: 'success', deployed: 'ahead', ...s });
 
 test('test xanh + mới hơn bản đang chạy ⇒ gắn', () => {
-  assert.deepEqual(d({}), { action: 'tag', reason: 'moi_hon_ban_dang_chay' });
+  assert.deepEqual(d({}), { action: 'tag', reason: 'newer_than_deployed' });
 });
 
 test('⭐ sự cố 18/12: test ĐỎ ⇒ KHÔNG gắn (trước đây vẫn "Đã đẩy main-")', () => {
   assert.equal(d({ testState: 'failure' }).action, 'skip');
-  assert.equal(d({ testState: 'error' }).reason, 'test_do');
+  assert.equal(d({ testState: 'error' }).reason, 'test_failed');
 });
 
 test('test đang chạy ⇒ chờ; chưa ai kích test ⇒ tự kích', () => {
-  assert.deepEqual(d({ testState: 'pending' }), { action: 'wait', reason: 'cho_test' });
-  assert.deepEqual(d({ testState: null }), { action: 'dispatch_test', reason: 'chua_co_test' });
+  assert.deepEqual(d({ testState: 'pending' }), { action: 'wait', reason: 'test_pending' });
+  assert.deepEqual(d({ testState: null }), { action: 'dispatch_test', reason: 'no_test_yet' });
 });
 
 test('⭐ gộp dồn: main đã có commit mới hơn nhưng X vẫn MỚI HƠN bản đang chạy ⇒ VẪN gắn (prod không đứng yên)', () => {
@@ -25,19 +25,19 @@ test('⭐ gộp dồn: main đã có commit mới hơn nhưng X vẫn MỚI HƠN
 });
 
 test('⭐ LOI-0018: X cũ hơn / rẽ nhánh so với bản đang chạy ⇒ KHÔNG gắn (không lùi prod)', () => {
-  assert.deepEqual(d({ deployed: 'behind' }), { action: 'skip', reason: 'cu_hon_ban_dang_chay' });
+  assert.deepEqual(d({ deployed: 'behind' }), { action: 'skip', reason: 'older_than_deployed' });
   assert.equal(d({ deployed: 'diverged' }).action, 'skip');
-  assert.deepEqual(d({ deployed: 'identical' }), { action: 'skip', reason: 'da_la_ban_dang_chay' });
+  assert.deepEqual(d({ deployed: 'identical' }), { action: 'skip', reason: 'already_deployed' });
 });
 
 test('kho chưa có tag main- nào ⇒ gắn; commit không trên main ⇒ bỏ (dù test xanh)', () => {
-  assert.equal(d({ deployed: null }).reason, 'kho_chua_co_main');
-  assert.deepEqual(d({ onMain: false }), { action: 'skip', reason: 'khong_tren_main' });
+  assert.equal(d({ deployed: null }).reason, 'no_main_tag_yet');
+  assert.deepEqual(d({ onMain: false }), { action: 'skip', reason: 'not_on_main' });
 });
 
 test('test đỏ thì kể cả mới hơn bản đang chạy cũng không gắn; quan hệ lạ ⇒ không đoán', () => {
   assert.equal(d({ testState: 'failure', deployed: null }).action, 'skip');
-  assert.equal(d({ deployed: 'something' }).reason, 'khong_ro_quan_he');
+  assert.equal(d({ deployed: 'something' }).reason, 'unknown_relation');
 });
 
 test('shaTagOf: lấy lượt dựng MỚI NHẤT của đúng commit, bỏ commit khác', () => {
@@ -55,7 +55,7 @@ import { reconcileDecision, WAITING_MARK } from '../reconcile.mjs';
 const waiting = (s) => reconcileDecision('be', { tipAgeMin: 30, tipHasStatus: true, tipWaitingTest: true, tipTestState: 'pending', baseFound: true, filesSinceBase: [], ...s });
 
 test('reconcile: đỉnh chờ test mà test đã xanh (lượt promote bị mất) ⇒ kích promote', () => {
-  assert.deepEqual(waiting({ tipTestState: 'success' }), { action: 'promote', reason: 'test_xanh_chua_gan' });
+  assert.deepEqual(waiting({ tipTestState: 'success' }), { action: 'promote', reason: 'test_green_untagged' });
 });
 
 test('reconcile: đỉnh chờ test, quá hạn mà chưa có status test ⇒ kích lại test; chưa quá hạn ⇒ chờ', () => {
@@ -64,12 +64,12 @@ test('reconcile: đỉnh chờ test, quá hạn mà chưa có status test ⇒ k�
 });
 
 test('reconcile: test đang chạy ⇒ chờ; test đỏ ⇒ để yên (không kích vòng vòng)', () => {
-  assert.deepEqual(waiting({}), { action: 'skip', reason: 'dang_cho_test' });
-  assert.deepEqual(waiting({ tipTestState: 'failure' }), { action: 'skip', reason: 'test_do' });
+  assert.deepEqual(waiting({}), { action: 'skip', reason: 'test_running' });
+  assert.deepEqual(waiting({ tipTestState: 'failure' }), { action: 'skip', reason: 'test_failed' });
 });
 
 test('reconcile: đỉnh đã gắn xong (không chờ test) ⇒ như cũ', () => {
-  assert.equal(waiting({ tipWaitingTest: false }).reason, 'dinh_da_co_status');
+  assert.equal(waiting({ tipWaitingTest: false }).reason, 'tip_has_status');
 });
 
 test('dấu "chờ test" trong reconcile khớp đúng câu build-image.yml ghi', async () => {
@@ -82,6 +82,6 @@ test('dấu "chờ test" trong reconcile khớp đúng câu build-image.yml ghi'
 
 test('reconcile: test treo pending quá STALE_TEST_MIN phút không đổi ⇒ kích lại test; đang chạy bình thường ⇒ chờ', async () => {
   const { STALE_TEST_MIN } = await import('../reconcile.mjs');
-  assert.equal(waiting({ tipTestAgeMin: STALE_TEST_MIN + 1 }).reason, 'test_treo');
-  assert.equal(waiting({ tipTestAgeMin: 20 }).reason, 'dang_cho_test');
+  assert.equal(waiting({ tipTestAgeMin: STALE_TEST_MIN + 1 }).reason, 'test_stuck');
+  assert.equal(waiting({ tipTestAgeMin: 20 }).reason, 'test_running');
 });

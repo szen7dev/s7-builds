@@ -16,6 +16,9 @@ build-image (main) đẩy `sha-<run>-<sha7>` trước, `ci/freshness.mjs` so v�
            đổi tệp của ảnh mới gắn `main-<run>-<sha7>` + `latest` (LOI-0018: webhook trễ từng làm prod LÙI bản)
 reconcile (10 phút/lần): đỉnh main quá 10 phút chưa có status dựng ảnh mà có tệp ảnh đổi ⇒ tự kích build-image
            (webhook trễ/mất). Lượt trùng sau đó bị job `check` của build-image bỏ qua (`-f force=true` để ép dựng lại).
+           ⭐ YC-1373 (18/12/2026): cùng lượt đó đặt status `s7-builds/core-review` trên mọi PR mở của s7-be — PR chạm lõi tiền
+           (acc, cash, party, posting, kho/giá vốn của store, chạy + hạch toán lương) ⇒ pending tới khi chủ dự án gắn nhãn
+           `core-approved`. Agent không gộp khi status này khác success. Luật + danh sách đường dẫn: `ci/core-review.mjs`.
 cleanup: xoá run xanh ngay, run đỏ/huỷ xoá lúc 00:00 (lớp phụ — log đã không chứa mã private).
 worker-window (12:15 và 22:00 giờ VN, từ 05/12/2026): worker Chat (Zalo/Telegram/WhatsApp/Email) CHỈ được cập nhật ở hai khung này —
            ảnh `main-*` mới nhất khác bản worker đang chạy và mã worker có đổi ⇒ gắn `worker-<run>-<sha7>`. Lượt gộp thường không
@@ -62,7 +65,7 @@ gh workflow run checklist-index.yml --repo szen7dev/s7-builds -f sha=<full sha m
 
 | Ở đâu | Tên | Là gì |
 |---|---|---|
-| s7-builds (Actions secret) | `SRC_TOKEN` | fine-grained PAT: Contents R + Commit statuses RW trên s7-be/s7-fe/s7-app/s7-storefront, Actions RW trên s7-builds |
+| s7-builds (Actions secret) | `SRC_TOKEN` | fine-grained PAT: Contents R + Commit statuses RW trên s7-be/s7-fe/s7-app/s7-storefront, Actions RW trên s7-builds, **Pull requests R trên s7-be** (YC-1373 `core-review`) |
 | s7-builds (Actions secret) | `CHECKLIST_TOKEN` | fine-grained PAT **riêng**: CHỈ Contents **RW** trên s7-be — `checklist-index.yml` đẩy commit bảng tổng lên main. Tách khỏi `SRC_TOKEN` để token dùng trong job chạy `npm ci` vẫn chỉ đọc |
 | s7-builds (Actions secret) | `LOG_KEY` | khoá mã hoá log đầy đủ của run đỏ (artifact `logs-encrypted`); bản sao ở máy dev `~/.s7-builds-logkey` |
 | Worker | `GH_TOKEN` | cùng PAT trên (s7-ci-20261121) — **cần thêm Pull requests: Read** trên s7-be/s7-fe cho Lớp 2 (`rerunPlan`, YC-1303) |

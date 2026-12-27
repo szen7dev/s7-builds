@@ -12,6 +12,8 @@
 // ghi "chờ … xanh"): test đã xanh mà lượt kích promote bị mất ⇒ kích `build-image` `promote=true`; quá `MIN_AGE_MIN` mà vẫn chưa có
 // status test nào ⇒ kích lại workflow test; status test `pending` mà `STALE_TEST_MIN` phút không đổi (lượt xếp hàng bị lượt sau thay,
 // bị huỷ giữa chừng) ⇒ kích lại test. Test đỏ ⇒ để yên (sửa mã, không kích vòng vòng).
+// ⭐ 27/12/2026 — đỉnh KHÔNG đổi ảnh (docs) che mất commit có ảnh ngay trước nó: lượt test của commit đó mất mà lưới chỉ nhìn đỉnh ⇒ prod
+// đứng ~12 giờ. Nay đỉnh không đổi ảnh thì xét tiếp commit gần nhất đã có status ảnh (`base`) theo đúng luật "đang chờ test" ở trên.
 // ⚠️ Repo PUBLIC: log chỉ in tên ảnh, sha 7 ký tự, kết luận — không in tên tệp.
 import { SOURCE_REPO, STATUS_CONTEXT, touchesImage } from './image-paths.mjs';
 import { TEST_CONTEXT, TEST_WORKFLOW } from './promote.mjs';
@@ -26,21 +28,30 @@ export const MIN_AGE_MIN = 10;
 /** Số commit gần nhất của main lục tìm commit đã có status — quá xa thì để người xem (không tự dựng mù). */
 export const LOOKBACK = 30;
 
+/** Commit đã dựng ảnh, đang chờ test xanh: promote, kích lại test hay để yên. */
+function waitingDecision({ testState, ageMin, testAgeMin }) {
+  if (testState === 'success') return { action: 'promote', reason: 'test_xanh_chua_gan' };
+  if (!testState && ageMin >= MIN_AGE_MIN) return { action: 'dispatch_test', reason: 'cho_test_ma_chua_co_test' };
+  if (testState === 'pending' && testAgeMin >= STALE_TEST_MIN) return { action: 'dispatch_test', reason: 'test_treo' };
+  return { action: 'skip', reason: testState === 'pending' || !testState ? 'dang_cho_test' : 'test_do' };
+}
+
 /**
  * Quyết định cho MỘT ảnh — hàm thuần để test.
  * @param {{ tipAgeMin: number, tipHasStatus: boolean, baseFound: boolean, filesSinceBase: string[]|null }} s
- * @returns {{ action: 'dispatch'|'skip', reason: string }}
+ * `target: 'base'` ⇒ làm trên commit gần nhất đã có status ảnh, không phải đỉnh.
+ * @returns {{ action: 'dispatch'|'dispatch_test'|'promote'|'skip', reason: string, target?: 'base' }}
  */
 export function reconcileDecision(app, s) {
   if (s.tipHasStatus && s.tipWaitingTest) {
-    if (s.tipTestState === 'success') return { action: 'promote', reason: 'test_xanh_chua_gan' };
-    if (!s.tipTestState && s.tipAgeMin >= MIN_AGE_MIN) return { action: 'dispatch_test', reason: 'cho_test_ma_chua_co_test' };
-    if (s.tipTestState === 'pending' && s.tipTestAgeMin >= STALE_TEST_MIN) return { action: 'dispatch_test', reason: 'test_treo' };
-    return { action: 'skip', reason: s.tipTestState === 'pending' || !s.tipTestState ? 'dang_cho_test' : 'test_do' };
+    return waitingDecision({ testState: s.tipTestState, ageMin: s.tipAgeMin, testAgeMin: s.tipTestAgeMin });
   }
   if (s.tipHasStatus) return { action: 'skip', reason: 'dinh_da_co_status' };
   if (s.tipAgeMin < MIN_AGE_MIN) return { action: 'skip', reason: 'cho_webhook' };
   if (!s.baseFound) return { action: 'skip', reason: `khong_thay_commit_co_status_trong_${LOOKBACK}` };
+  if (!touchesImage(app, s.filesSinceBase) && s.baseWaitingTest) {
+    return { ...waitingDecision({ testState: s.baseTestState, ageMin: s.baseAgeMin, testAgeMin: s.baseTestAgeMin }), target: 'base' };
+  }
   if (!touchesImage(app, s.filesSinceBase)) return { action: 'skip', reason: 'khong_doi_anh_tu_lan_dung_truoc' };
   return { action: 'dispatch', reason: 'webhook_tre_hoac_mat' };
 }
@@ -56,33 +67,48 @@ async function gh(token, path, init = {}) {
 }
 
 const statusesOf = async (token, repo, sha) => (await gh(token, `repos/${repo}/commits/${sha}/status?per_page=100`)).statuses ?? [];
-const hasContext = async (token, repo, sha, ctx) => (await statusesOf(token, repo, sha)).some((x) => x.context === ctx);
 
-async function reconcileApp(token, app, now = Date.now()) {
+/** Tình trạng dựng ảnh + test của một commit, đọc từ danh sách status của nó. */
+function commitState(app, commit, statuses, now) {
+  const minutesSince = (at) => (now - new Date(at).getTime()) / 60000;
+  const image = statuses.find((x) => x.context === STATUS_CONTEXT[app]);
+  const testStatus = TEST_CONTEXT[app] ? statuses.find((x) => x.context === TEST_CONTEXT[app]) : null;
+  return {
+    ageMin: minutesSince(commit.commit.committer.date),
+    hasStatus: !!image,
+    waitingTest: !!TEST_CONTEXT[app] && image?.state === 'success' && (image.description ?? '').includes(WAITING_MARK),
+    testState: testStatus?.state ?? null,
+    testAgeMin: testStatus ? minutesSince(testStatus.updated_at) : 0,
+  };
+}
+
+export async function reconcileApp(token, app, now = Date.now()) {
   const repo = SOURCE_REPO[app];
   const ctx = STATUS_CONTEXT[app];
   const commits = await gh(token, `repos/${repo}/commits?sha=main&per_page=${LOOKBACK}`);
   const tip = commits[0];
-  const tipAgeMin = (now - new Date(tip.commit.committer.date).getTime()) / 60000;
-  const tipStatuses = await statusesOf(token, repo, tip.sha);
-  const tipImage = tipStatuses.find((x) => x.context === ctx);
-  const tipHasStatus = !!tipImage;
-  const tipWaitingTest = !!TEST_CONTEXT[app] && tipImage?.state === 'success' && (tipImage.description ?? '').includes(WAITING_MARK);
-  const tipTest = TEST_CONTEXT[app] ? tipStatuses.find((x) => x.context === TEST_CONTEXT[app]) : null;
-  const tipTestState = tipTest?.state ?? null;
-  const tipTestAgeMin = tipTest ? (now - new Date(tipTest.updated_at).getTime()) / 60000 : 0;
+  const tipState = commitState(app, tip, await statusesOf(token, repo, tip.sha), now);
   let base = null;
+  let baseState = null;
   let filesSinceBase = [];
-  if (!tipHasStatus && tipAgeMin >= MIN_AGE_MIN) {
-    for (const c of commits.slice(1)) if (await hasContext(token, repo, c.sha, ctx)) { base = c; break; }
+  if (!tipState.hasStatus && tipState.ageMin >= MIN_AGE_MIN) {
+    for (const c of commits.slice(1)) {
+      const state = commitState(app, c, await statusesOf(token, repo, c.sha), now);
+      if (state.hasStatus) { base = c; baseState = state; break; }
+    }
     if (base) {
       const cmp = await gh(token, `repos/${repo}/compare/${base.sha}...${tip.sha}?per_page=300`);
       const files = (cmp.files ?? []).map((f) => f.filename);
       filesSinceBase = files.length >= 300 ? null : files;
     }
   }
-  const d = reconcileDecision(app, { tipAgeMin, tipHasStatus, tipWaitingTest, tipTestState, tipTestAgeMin, baseFound: !!base, filesSinceBase });
-  console.log(`${app}: đỉnh ${tip.sha.slice(0, 7)} (${Math.round(tipAgeMin)} phút) ⇒ ${d.action} (${d.reason})`);
+  const d = reconcileDecision(app, {
+    tipAgeMin: tipState.ageMin, tipHasStatus: tipState.hasStatus, tipWaitingTest: tipState.waitingTest,
+    tipTestState: tipState.testState, tipTestAgeMin: tipState.testAgeMin, baseFound: !!base, filesSinceBase,
+    baseAgeMin: baseState?.ageMin, baseWaitingTest: baseState?.waitingTest, baseTestState: baseState?.testState, baseTestAgeMin: baseState?.testAgeMin,
+  });
+  const target = d.target === 'base' ? base : tip;
+  console.log(`${app}: đỉnh ${tip.sha.slice(0, 7)} (${Math.round(tipState.ageMin)} phút)${target === tip ? '' : `, xét ${target.sha.slice(0, 7)}`} ⇒ ${d.action} (${d.reason})`);
   // DRY_RUN=1: chỉ in kết luận, không kích dựng / không đặt status — để chạy thử trên máy dev với token thật.
   if (d.action === 'dispatch' && process.env.DRY_RUN !== '1') {
     await gh(token, 'repos/szen7dev/s7-builds/actions/workflows/build-image.yml/dispatches',
@@ -93,11 +119,11 @@ async function reconcileApp(token, app, now = Date.now()) {
   }
   if (d.action === 'promote' && process.env.DRY_RUN !== '1') {
     await gh(token, 'repos/szen7dev/s7-builds/actions/workflows/build-image.yml/dispatches',
-      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { app, sha: tip.sha, ref_name: 'main', promote: 'true' } }) });
+      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { app, sha: target.sha, ref_name: 'main', promote: 'true' } }) });
   }
   if (d.action === 'dispatch_test' && process.env.DRY_RUN !== '1') {
     await gh(token, `repos/szen7dev/s7-builds/actions/workflows/${TEST_WORKFLOW[app]}/dispatches`,
-      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { sha: tip.sha, key: 'main' } }) });
+      { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { sha: target.sha, key: 'main' } }) });
   }
   return d;
 }

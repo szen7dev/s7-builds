@@ -22,6 +22,7 @@ build-image (main) đẩy `sha-<run>-<sha7>` trước, `ci/freshness.mjs` so v�
 reconcile (10 phút/lần): đỉnh main quá 10 phút chưa có status dựng ảnh mà có tệp ảnh đổi ⇒ tự kích build-image
            (webhook trễ/mất). Lượt trùng sau đó bị job `check` của build-image bỏ qua (`-f force=true` để ép dựng lại).
            Đỉnh đang chờ test: test xanh mà chưa gắn ⇒ kích promote; chưa có test / test treo pending quá 60 phút ⇒ kích lại test.
+           Đỉnh không đổi ảnh (chỉ docs) ⇒ xét cùng luật đó cho commit gần nhất đã có status ảnh (27/12/2026: prod đứng ~12 giờ).
            ⭐ YC-1373 (18/12/2026): cùng lượt đó đặt status `s7-builds/core-review` trên mọi PR mở của s7-be — PR chạm lõi tiền
            (acc, cash, party, posting, kho/giá vốn của store, chạy + hạch toán lương) ⇒ pending tới khi chủ dự án gắn nhãn
            `core-approved`. Agent không gộp khi status này khác success. Luật + danh sách đường dẫn: `ci/core-review.mjs`.

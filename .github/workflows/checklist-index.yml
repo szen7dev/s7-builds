@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Nạp ci/lib.sh
-        run: curl -fsSL -o "$RUNNER_TEMP/lib.sh" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/lib.sh"
+        run: curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/lib.sh" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/lib.sh"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

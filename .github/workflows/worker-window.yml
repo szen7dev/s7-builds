@@ -43,9 +43,9 @@ jobs:
       - name: Nạp script
         run: |
           B="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci"
-          curl -fsSL -o "$RUNNER_TEMP/lib.sh" "$B/lib.sh"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/lib.sh" "$B/lib.sh"
           mkdir -p "$RUNNER_TEMP/ci"
-          curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
 
       - name: Tra ảnh API và worker đang dùng
         id: tags

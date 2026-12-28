@@ -113,12 +113,12 @@ jobs:
       - name: Nạp ci/lib.sh
         run: |
           B="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci"
-          curl -fsSL -o "$RUNNER_TEMP/lib.sh" "$B/lib.sh"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/lib.sh" "$B/lib.sh"
           mkdir -p "$RUNNER_TEMP/ci"
-          curl -fsSL -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
-          curl -fsSL -o "$RUNNER_TEMP/ci/freshness.mjs" "$B/freshness.mjs"
-          curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
-          curl -fsSL -o "$RUNNER_TEMP/ci/promote.mjs" "$B/promote.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/freshness.mjs" "$B/freshness.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/promote.mjs" "$B/promote.mjs"
 
       - name: promote chỉ cho be/fe, không kèm force
         if: inputs.promote && env.GATED != 'true'

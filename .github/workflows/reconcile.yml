@@ -29,10 +29,10 @@ jobs:
         run: |
           B="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci"
           mkdir -p "$RUNNER_TEMP/ci"
-          curl -fsSL -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
-          curl -fsSL -o "$RUNNER_TEMP/ci/reconcile.mjs" "$B/reconcile.mjs"
-          curl -fsSL -o "$RUNNER_TEMP/ci/promote.mjs" "$B/promote.mjs"       # YC-1374 — reconcile import
-          curl -fsSL -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs" # promote.mjs import
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/image-paths.mjs" "$B/image-paths.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/reconcile.mjs" "$B/reconcile.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/promote.mjs" "$B/promote.mjs"       # YC-1374 — reconcile import
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/worker-window.mjs" "$B/worker-window.mjs" # promote.mjs import
       # SRC_TOKEN: đọc commit/status/compare ở repo nguồn, đặt status pending, dispatch build-image ở s7-builds (Actions RW).
       # Log chỉ in tên ảnh + sha 7 ký tự + kết luận — không in tên tệp (repo public).
       - name: Đối soát đỉnh main với ảnh đã dựng
@@ -47,5 +47,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ci/core-review.mjs" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/core-review.mjs"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 -o "$RUNNER_TEMP/ci/core-review.mjs" "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/ci/core-review.mjs"
           node "$RUNNER_TEMP/ci/core-review.mjs"

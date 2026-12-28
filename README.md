@@ -99,6 +99,10 @@ PAT có hạn — hết hạn thì mọi commit hiện status ❌ "Không kích 
   Phát hiện chỉ nằm trong `test/`, `*.test.*`, `fixtures/`… (dữ liệu giả của phép thử) ⇒ status vẫn xanh,
   mô tả ghi số mẫu; có phát hiện NGOÀI test mới đỏ.
 
+## Tải tệp trong workflow
+Mọi lệnh `curl` trong `.github/workflows/` phải có `--retry 5 --retry-all-errors --retry-delay 3 --max-time 30`: GitHub trả 503
+một lần là cả run đỏ và deploy kẹt (28/12/2026). `node --test ci/test/ci-download-retry.test.mjs` kiểm luật này.
+
 ## Xem log đầy đủ của run đỏ
 ```bash
 scripts/xem-log.sh <run_id>     # cần ~/.s7-builds-logkey; giải vào ./log-<run_id>/
